@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0B1620">
+<title>F1 Apex Run</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;1,700;1,800&family=Barlow:wght@400;500;600&family=Lilita+One&display=swap">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- HOME -->
+<section id="home" class="screen">
+  <div class="panel">
+    <div class="brand">F1 Apex <span>Run</span></div>
+    <h1>Race your friends</h1>
+    <p class="sub">Hold to push. Release to survive. Up to 8 drivers, 3 laps, one link.</p>
+
+    <label for="name">Your name</label>
+    <input id="name" type="text" maxlength="14" placeholder="Driver name" autocomplete="off">
+
+    <div class="label">Car colour</div>
+    <div id="homeColors" class="swatches"></div>
+
+    <button id="hostBtn" class="btn primary">Host a race</button>
+
+    <div class="or"><span>or join a friend</span></div>
+    <label for="code">Race code</label>
+    <div class="row">
+      <input id="code" type="text" maxlength="9" placeholder="APEX-7QK" autocapitalize="characters" autocomplete="off" class="codeinput">
+      <button id="joinBtn" class="btn ghost">Join</button>
+    </div>
+    <div id="homeError" class="error" role="alert"></div>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section id="lobby" class="screen hidden">
+  <div class="panel">
+    <div class="topline"><div class="brand">Lobby</div><div id="hostTag" class="tag">You are host</div></div>
+    <div class="codecard">
+      <div class="label">Race code</div>
+      <div id="lobbyCode" class="bigcode">APEX-000</div>
+      <div class="row">
+        <button id="copyBtn" class="btn ghost small">Copy link</button>
+        <button id="shareBtn" class="btn ghost small">Share</button>
+      </div>
+    </div>
+    <div class="label spread"><span>On the grid</span><span id="count" class="count">1 / 8</span></div>
+    <div id="grid" class="gridlist"></div>
+    <div class="label">Your colour</div>
+    <div id="lobbyColors" class="swatches"></div>
+    <div id="settings" class="settings">
+      <div class="setrow"><span>Laps</span>
+        <div class="stepper"><button id="lapsMinus" aria-label="Fewer laps">-</button><b id="lapsVal">3</b><button id="lapsPlus" aria-label="More laps">+</button></div>
+      </div>
+      <div class="setrow col"><span>Mode</span>
+        <div id="modes" class="seg two" role="radiogroup" aria-label="Mode">
+          <button type="button" data-mode="quick" role="radio">Quick race</button>
+          <button type="button" data-mode="champ" role="radio">Championship</button>
+        </div>
+        <small id="modeNote" class="note"></small>
+      </div>
+      <div class="setrow col"><span>Bot level</span>
+        <div id="levels" class="seg" role="radiogroup" aria-label="Bot level">
+          <button type="button" data-level="easy" role="radio">Easy</button>
+          <button type="button" data-level="medium" role="radio">Medium</button>
+          <button type="button" data-level="hard" role="radio">Hard</button>
+        </div>
+      </div>
+      <div class="setrow"><span>Fill empty slots with bots</span>
+        <label class="switch"><input id="botsToggle" type="checkbox" checked><span></span></label>
+      </div>
+    </div>
+    <button id="startBtn" class="btn primary">Start race</button>
+    <div id="waitMsg" class="wait hidden">Waiting for the host to start the race...</div>
+  </div>
+</section>
+
+<!-- RACE HUD -->
+<div id="hud" class="hidden">
+  <div id="speedfx"></div>
+  <div id="hudTop">
+    <div><div class="k">POSITION</div><div class="v"><b id="pos">8</b><i> / <span id="posTotal">8</span></i></div></div>
+    <div class="mid"><div class="k">RACE TIME</div><div id="clock" class="v t">0:00.000</div></div>
+    <div class="right"><div class="k">LAP</div><div class="v"><b id="lap">1</b><i> / <span id="lapTotal">3</span></i></div></div>
+  </div>
+  <canvas id="minimap" width="120" height="120"></canvas>
+  <div id="toast"></div>
+  <div id="tags"></div>
+  <div id="hint">Hold anywhere to push. Drag left or right to steer.</div>
+  <div id="slip">SLIPSTREAM</div>
+  <div id="bottom">
+    <div id="bars"></div>
+    <div class="dash">
+      <div class="gear"><small>GEAR</small><b id="gear">1</b></div>
+      <div class="speed"><b id="speed">0</b><small>KM/H</small></div>
+    </div>
+  </div>
+  <div id="touch" class="hidden"><div id="touchRing"></div><div id="touchDot"></div></div>
+  <button id="cam" class="icon" aria-label="Change camera">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 8h3l1.5-2h5L14 8h3l4-2v12l-4-2H3V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="13" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+  </button>
+  <button id="mute" class="icon" aria-label="Mute sound">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path id="muteWave" d="M16 8c1.6 1.2 1.6 6.8 0 8M18.5 5.5c3.3 3 3.3 10 0 13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+  </button>
+</div>
+
+<!-- START LIGHTS -->
+<div id="lights" class="hidden">
+  <div class="gantry"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="go" class="hidden">GO</div>
+</div>
+
+<!-- FINISH + RESULTS -->
+<section id="finish" class="hidden">
+  <div class="sheet">
+    <div class="flagcard">
+      <div class="flagrow">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="4" y="3" width="2" height="18" fill="#FBF1DC"/><rect x="6" y="4" width="14" height="10" fill="#FBF1DC"/><rect x="6" y="4" width="3.5" height="3.3" fill="#0B1620"/><rect x="13" y="4" width="3.5" height="3.3" fill="#0B1620"/><rect x="9.5" y="7.3" width="3.5" height="3.3" fill="#0B1620"/><rect x="16.5" y="7.3" width="3.5" height="3.3" fill="#0B1620"/><rect x="6" y="10.6" width="3.5" height="3.4" fill="#0B1620"/><rect x="13" y="10.6" width="3.5" height="3.4" fill="#0B1620"/></svg>
+        <span id="flagTitle">CHEQUERED FLAG</span>
+      </div>
+      <div id="finPos" class="bigpos">P1</div>
+      <div id="finLine" class="tagline">A drive to remember.</div>
+      <div class="stats">
+        <div><small>RACE TIME</small><b id="finTime">0:00.000</b></div>
+        <div class="r"><small>BEST LAP</small><b id="finBest" class="mint">0:00.000</b></div>
+      </div>
+    </div>
+    <div class="label spread"><span id="boardTitle">Live standings</span><span id="boardNote" class="count">waiting for the others</span></div>
+    <div id="board"></div>
+    <div id="rivalry" class="rivalry hidden"></div>
+    <div class="actions">
+      <button id="againBtn" class="btn primary hidden">Race again</button>
+      <div id="againWait" class="wait hidden">Waiting for the host to start another race...</div>
+      <button id="leaveBtn" class="btn ghost">Leave</button>
+    </div>
+  </div>
+</section>
+
+<!-- RESULTS + STANDINGS -->
+<section id="bbr" class="hidden">
+  <div class="bb-wrap">
+    <div class="bb-panel">
+      <div class="bb-ribbon"><i class="bb-flag"></i><b id="bbTitle">Results</b><i class="bb-flag r"></i></div>
+      <div id="bbRows" class="bb-rows"></div>
+      <div id="bbFoot" class="bb-foot"></div>
+    </div>
+    <div class="bb-actions">
+      <button id="bbContinue" class="bb-btn">Continue</button>
+      <div id="bbWait" class="bb-wait hidden"></div>
+      <button id="bbLeave" class="bb-btn alt hidden">Leave</button>
+    </div>
+  </div>
+</section>
+
+<div id="banner" class="hidden"></div>
+<script type="module" src="/main.js"></script>
+</body>
+</html>
