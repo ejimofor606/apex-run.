@@ -230,7 +230,7 @@ $('leaveBtn').onclick = () => { S.status = 'closing'; location.href = location.p
 // ------------------------------------------------------------------ controls: hold to push, drag to steer
 const ctl = { pointer: false, steer: 0, up: false, left: false, right: false, id: null, anchor: 0, finger: 0 };
 const canDrive = () => (S.status === 'racing' || S.status === 'countdown') && $('finish').classList.contains('hidden');
-const RANGE = 64;
+const RANGE = 40;   // pixels of drag for full lock
 addEventListener('pointerdown', (e) => {
   initAudio();
   if (!canDrive() || e.target.closest('button') || ctl.id !== null) return;
@@ -245,7 +245,8 @@ addEventListener('pointermove', (e) => {
   ctl.finger = e.clientX;
   let dx = ctl.finger - ctl.anchor;
   if (Math.abs(dx) > RANGE) { ctl.anchor = ctl.finger - Math.sign(dx) * RANGE; dx = Math.sign(dx) * RANGE; }
-  ctl.steer = Math.abs(dx) < 5 ? 0 : dx / RANGE;
+  const n = Math.abs(dx) / RANGE;
+  ctl.steer = n < 0.06 ? 0 : Math.sign(dx) * Math.min(1, Math.pow(n, 0.8) * 1.12);   // quicker response, still fine control near centre
   $('touchRing').style.left = ctl.anchor + 'px';
   $('touchDot').style.left = ctl.finger + 'px'; $('touchDot').style.top = e.clientY + 'px';
 });

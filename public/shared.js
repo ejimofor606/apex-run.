@@ -146,8 +146,8 @@ export function stepCar(c, input, dt, slip = false) {
   c.v = Math.max(0, c.v + a * dt);
 
   // steering
-  c.steer += (input.steer - c.steer) * Math.min(1, dt * 9);
-  const authority = 11 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7);
+  c.steer += (input.steer - c.steer) * Math.min(1, dt * 18);
+  const authority = 15 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7);
   const push = t.kappa * c.v * c.v * CFG.push;
   c.lat = c.steer * authority + push;
   c.d += c.lat * dt;
@@ -224,7 +224,7 @@ export function botInput(c, skill, laneBias = 0, top = 1, others = null) {
   }
   const throttle = c.v < vTarget && !brake;
   const here = trackAt(c.s + 12);
-  const authority = 11 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7);
+  const authority = 15 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7);
   const comp = authority > 0.5 ? -(here.kappa * c.v * c.v * CFG.push) / authority : 0;
   let steer = comp + (dTarget - c.d) * 0.22;
   steer = Math.max(-1, Math.min(1, steer));
