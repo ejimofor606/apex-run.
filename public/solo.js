@@ -1,6 +1,6 @@
 // Offline stand-in for the game server: runs the room, the bots and the results inside the page,
 // so the game can be played from a single file with no server (solo against bots).
-import { CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './shared.js';
+import { gridSlot, CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './shared.js';
 
 const BOT_NAMES = ['Vega', 'Rook', 'Nova', 'Kite', 'Blaze', 'Onyx', 'Ember', 'Drift'];
 const round = (x, k = 2) => Math.round(x * 10 ** k) / 10 ** k;
@@ -67,7 +67,7 @@ export class LocalWS {
     const order = [...[...r.players.values()].filter((p) => p.isBot), me]; // you start last
     const grid = {};
     order.forEach((p, i) => {
-      const s = -(10 + Math.floor(i / 2) * 9), d = i % 2 === 0 ? -3.6 : 3.6;
+      const { s, d } = gridSlot(i);
       p.car = newCarState(s, d); p.lapTimes = []; p.finishTime = null; p.lapStart = 0; p.lastT = 0;
       grid[p.id] = { s, d };
     });

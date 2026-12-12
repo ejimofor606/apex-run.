@@ -1,6 +1,6 @@
 // The circuit and its surroundings: asphalt, kerbs, walls, grass, trees, grandstand, gantry, sky.
 import * as THREE from 'three';
-import { TRACK, CFG, trackAt } from './shared.js';
+import { gridSlot, TRACK, CFG, trackAt } from './shared.js';
 
 function noiseTexture(size, base, vary, repeatX, repeatY, dots = 0) {
   const c = document.createElement('canvas');
@@ -204,7 +204,7 @@ export function buildWorld(scene) {
   fg.add(fm);
   scene.add(fg);
   for (let i = 0; i < 8; i++) {
-    const row = Math.floor(i / 2), s = -(10 + row * 9), d = i % 2 === 0 ? -3.6 : 3.6;
+    const { s, d } = gridSlot(i);
     const q = trackAt(s);
     const box = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.18), new THREE.MeshBasicMaterial({ color: 0xf1ece0 }));
     box.rotation.x = -Math.PI / 2; box.rotation.z = -q.phi;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './public/shared.js';
+import { gridSlot, CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './public/shared.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -126,9 +126,7 @@ function startRace(room) {
   const order = [...[...room.players.values()].filter((p) => p.isBot), ...humans];
   const grid = {};
   order.forEach((p, i) => {
-    const row = Math.floor(i / 2);
-    const s = -(10 + row * 9);
-    const d = i % 2 === 0 ? -3.6 : 3.6;
+    const { s, d } = gridSlot(i);
     p.car = newCarState(s, d);
     p.lapTimes = []; p.finishTime = null; p.lapStart = 0; p.lastT = 0; p.lastS = s;
     grid[p.id] = { s, d };

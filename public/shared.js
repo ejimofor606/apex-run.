@@ -118,6 +118,9 @@ export function worldPos(s, d, out = { x: 0, z: 0, phi: 0 }) {
   return out;
 }
 
+// Staggered starting grid like the real thing: two lanes, every car 8 m behind the one in front.
+export function gridSlot(i) { return { s: -(10 + i * 8), d: i % 2 === 0 ? -4.2 : 4.2 }; }
+
 export function newCarState(s = 0, d = 0) {
   return { s, d, v: 0, lat: 0, steer: 0, pedal: 0, yaw: 0, offTrack: false, wall: false, slip: false };
 }
