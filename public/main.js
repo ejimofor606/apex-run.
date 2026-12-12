@@ -87,10 +87,13 @@ function showPreview() {
 function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 const serverNow = () => Date.now() + S.offset;
 
-function connect() {
+const normCode = (c) => { c = String(c || '').toUpperCase().replace(/\s/g, ''); return c.startsWith('APEX-') ? c : 'APEX-' + c; };
+function connect(kind, code) {
   return new Promise((resolve, reject) => {
-    const ws = SOLO ? new LocalWS() : new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-    S.ws = ws;
+    // /ws?new=1 asks for a fresh room, /ws?room=APEX-XXX goes to that room (Cloudflare runs one room per address)
+    const target = kind === 'host' ? 'new=1' : 'room=' + encodeURIComponent(normCode(code));
+    const ws = SOLO ? new LocalWS() : new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${target}`);
+    S.ws = ws; S.wsTarget = target;
     let best = Infinity, first = false;
     ws.onopen = () => {
       for (let i = 0; i < 6; i++) setTimeout(() => send({ type: 'sync', t0: Date.now() }), i * 140);
@@ -202,7 +205,8 @@ function readName() { myName = $('name').value.trim().slice(0, 14); store.set('a
 async function go(kind) {
   readName();
   $('homeError').textContent = '';
-  try { if (!S.ws || S.ws.readyState !== 1) await connect(); } catch { $('homeError').textContent = 'Could not reach the game server.'; return; }
+  if (!SOLO && S.ws && S.ws.readyState === 1 && S.wsTarget !== (kind === 'host' ? 'new=1' : 'room=' + encodeURIComponent(normCode($('code').value)))) { S.ws.onclose = null; S.ws.close(); S.ws = null; }
+  try { if (!S.ws || S.ws.readyState !== 1) await connect(kind, $('code').value); } catch { $('homeError').textContent = 'Could not reach the game server.'; return; }
   if (kind === 'host') send({ type: 'create', name: myName, color: myColor });
   else send({ type: 'join', code: $('code').value.trim(), name: myName, color: myColor });
 }

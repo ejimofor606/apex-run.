@@ -13,7 +13,23 @@ Open http://localhost:3000. Click "Host a race", then share the link. Friends on
 
 ## Put it online for friends anywhere
 
-Any host that runs Node works (Render, Fly.io, Railway). On Render: create a Web Service from this folder, build command `npm install`, start command `npm start`. Share the address it gives you.
+### Cloudflare (Workers + Durable Objects)
+
+Each race room runs as one Durable Object, and the web files come from `public/`.
+
+```
+npm install
+npx wrangler login
+npx wrangler deploy
+```
+
+Wrangler prints your address, like `https://f1-apex-run.YOURNAME.workers.dev`. Open it, tap Host a race, and share the link. To try it locally first: `npx wrangler dev` (http://localhost:8787).
+
+You can also deploy from GitHub: in the Cloudflare dashboard go to Workers & Pages, Create, Import a repository, and pick this repo. Leave the build command empty and use `npx wrangler deploy` as the deploy command.
+
+### Any Node host (Render, Railway, Fly.io)
+
+Create a Web Service from this repo with build command `npm install` and start command `npm start`.
 
 ## Controls
 
@@ -23,7 +39,9 @@ Any host that runs Node works (Render, Fly.io, Railway). On Render: create a Web
 
 ## Files
 
-- `server.js`: rooms, codes, bots, race timing, results
+- `game-core.js`: rooms, codes, bots, race timing, results (shared by both hosts)
+- `server.js`: Node host (static files + WebSocket)
+- `worker.js`, `wrangler.jsonc`: Cloudflare host
 - `public/shared.js`: track and car physics (used by browser and server)
 - `public/car.js`, `public/world.js`: 3D car and circuit
 - `public/main.js`: game, controls, HUD, results screen
