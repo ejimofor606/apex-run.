@@ -200,7 +200,7 @@ export function botInput(c, skill, laneBias = 0, top = 1, others = null) {
   const vCorner = worst > 1e-4 ? Math.sqrt(3.3 / (CFG.push * worst)) : 999;
   const cornerFactor = 0.74 + 1.3 * (skill - 0.8);   // better drivers carry more speed through corners
   // top speed is the same maximum for everyone; skill only decides how hard a driver takes the corners
-  c.topMul = top; c.accelMul = 1.2;   // bots pull out of corners harder
+  c.topMul = top; c.accelMul = 1;   // same acceleration as the player
   let vTarget = Math.min(CFG.vmax * top, vCorner * cornerFactor);
   let dTarget = -sign * Math.min(5.5, worst * 160) + laneBias;
 
