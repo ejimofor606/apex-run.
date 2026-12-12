@@ -183,3 +183,4 @@ body.solo #lobby #grid,body.solo #lobby .label.spread{display:none}
 .bb-wait{color:#fff;font-family:var(--body);font-weight:600;font-size:15px;text-align:center;text-shadow:0 2px 0 rgba(5,30,90,.6)}
 #cam{bottom:calc(env(safe-area-inset-bottom,0px) + 204px)}
 @keyframes bbin{from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:none}}
+#touchRing,#touchDot{display:none!important}
