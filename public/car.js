@@ -193,6 +193,7 @@ export function buildCar(bodyHex, accentHex, number) {
 
   g.userData.wheels = wheels;
   g.userData.parts = parts;
+  { const bl = shared.light.clone(); g.traverse((o) => { if (o.material === shared.light) o.material = bl; }); g.userData.brake = bl; }
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
   return g;
 }

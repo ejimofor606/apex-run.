@@ -361,13 +361,17 @@ export function handleMessage(conn, raw, rooms) {
       if (!room || !me || room.status === 'lobby' || me.isBot) return;
       const s = Number(m.s), t = Number(m.t);
       if (!isFinite(s) || !isFinite(t)) return;
-      const prevS = me.car.s, prevT = me.lastT;
-      me.car.s = s; me.car.d = Number(m.d) || 0; me.car.v = Number(m.v) || 0; me.car.yaw = Number(m.y) || 0;
+      let prevS = me.car.s, prevT = me.lastT;
+      // validate: no impossible speed, no jumping ahead, no clock running ahead of the server
+      const raceNow = Date.now() - room.startAt;
+      const tt = Math.min(t, raceNow + 1500);
+      let ns = s;
+      if (tt > prevT) { const lim = 125 * ((tt - prevT) / 1000) + 12; ns = Math.max(prevS - 25, Math.min(prevS + lim, s)); } else ns = Math.max(prevS - 25, Math.min(prevS + 12, s));
+      me.car.s = ns; me.car.d = Math.max(-40, Math.min(40, Number(m.d) || 0)); me.car.v = Math.max(0, Math.min(125, Number(m.v) || 0)); me.car.yaw = Math.max(-3.2, Math.min(3.2, Number(m.y) || 0));
       me.car.air = Number(m.h) > 0.4 ? 1 : 0;   // airborne cars fly over bats and traps
-      if (t > prevT) noteProgress(room, me, prevS, s, prevT, t);
-      me.lastT = t;
+      if (tt > prevT) { noteProgress(room, me, prevS, ns, prevT, tt); me.lastT = tt; }
       // relay to everyone else
-      const msg = JSON.stringify({ type: 'car', id: me.id, s: round(s), d: round(me.car.d), v: round(me.car.v), y: round(me.car.yaw, 3), b: m.b ? 1 : 0, x: m.x ? 1 : 0, h: round(m.h || 0), pt: round(m.pt || 0, 2), rl: round(m.rl || 0, 2) });
+      const msg = JSON.stringify({ type: 'car', id: me.id, s: round(ns), d: round(me.car.d), v: round(me.car.v), y: round(me.car.yaw, 3), b: m.b ? 1 : 0, x: m.x ? 1 : 0, h: round(m.h || 0), pt: round(m.pt || 0, 2), rl: round(m.rl || 0, 2) });
       for (const p of room.players.values()) if (!p.isBot && p !== me && p.ws && p.ws.readyState === 1) p.ws.send(msg);
       break;
     }

@@ -73,11 +73,21 @@ function placeCar(e, dt) {
   g.rotation.y = w.phi - e.yaw + e.spin;
   const parts = g.userData.parts;
   const vf = e.v / CFG.vmax;
-  parts.rotation.z = -(e.yaw) * 0.25;
+  // body motion follows the physics: roll in corners, pitch under braking and power, a little vibration at speed
+  const sdt = Math.max(dt, 1 / 120);
+  const acc = e.pv === undefined || dt === 0 ? 0 : (e.v - e.pv) / sdt; e.pv = e.v;
+  e.acc = (e.acc || 0) + (clamp(acc, -60, 40) - (e.acc || 0)) * Math.min(1, dt * 6);
+  const stNow = e.car ? e.car.steer : clamp(e.yaw * 2.2, -1, 1);
+  e.rollS = (e.rollS || 0) + (-stNow * vf * 0.085 - (e.rollS || 0)) * Math.min(1, dt * 7);
+  e.pitchS = (e.pitchS || 0) + (clamp(-e.acc * 0.0022, -0.06, 0.045) - (e.pitchS || 0)) * Math.min(1, dt * 7);
+  const buzz = vf > 0.05 ? (Math.random() - 0.5) * (0.012 + 0.02 * vf + (e.car && e.car.offTrack ? 0.05 : 0)) : 0;
+  parts.rotation.z = -(e.yaw) * 0.25 + e.rollS;
+  parts.rotation.x = e.pitchS;
+  parts.position.y = buzz;
+  if (g.userData.brake) g.userData.brake.emissiveIntensity = e.acc < -8 ? 5 : 1.6;
   g.rotation.x = e.car ? (e.pt || 0) : (e.target.pt || 0);
   g.rotation.z = e.car ? (e.rl || 0) : (e.target.rl || 0);
   const ped = e.car ? e.car.pedal : 0.5;
-  parts.rotation.x = -(ped - 0.4) * 0.012 * (vf > 0.05 ? 1 : 0);
   const wh = g.userData.wheels;
   for (const k of ['fl', 'fr', 'rl', 'rr']) wh[k].spin.rotation.x += (e.v * dt) / wh[k].r;
   const st = e.car ? e.car.steer : clamp(e.yaw * 2.2, -1, 1);
@@ -732,7 +742,9 @@ function frame(nowMs) {
       { back: 17, up: 12, look: 20, fov: 54 },      // top
     ];
     const cm = CAMS[S.cam || 0];
-    const back = cm.back + vf * 1.8, up = cm.up + vf * 0.35;
+    // the camera drops back when you accelerate or boost and moves in when you brake
+    S.camPull = (S.camPull || 0) + (clamp((me.acc || 0) * 0.05, -1, 2.2) + (car.boostT > 0 ? 1.6 : 0) - (S.camPull || 0)) * Math.min(1, dt * 3);
+    const back = cm.back + vf * 1.8 + S.camPull, up = cm.up + vf * 0.35;
     const hh = car.h || 0;
     camera.position.set(w.x - fx * back, up + hh * 0.7, w.z - fz * back);
     S.shake = Math.max(0, (S.shake || 0) - dt);
