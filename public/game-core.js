@@ -105,7 +105,7 @@ function startRace(room) {
   // item use by bots: only the rival bots, only on Medium and Hard
   const lvl = room.difficulty;
   for (const p of room.players.values()) if (p.isBot) {
-    p.itemUser = p.rival && lvl !== 'easy';
+    p.itemUser = room.mode === 'stunt' && p.rival && lvl !== 'easy';
     p.item = null; p.itemAt = 0; p.boxLap = {}; p.plan = null;
   }
   room.hazards = new Map(); room.bats = new Map(); room.hzId = 1; room.simSec = 0; room.batCd = 8;
@@ -162,7 +162,7 @@ function simStep(room, dt, raceMs) {
     stepCar(c, input, dt, inSlipstream(c, others));
     p.prevS = prevS;
     // jump ramps: bots do tricks too. Harder levels land bigger combos
-    if (launchOnRamps(c)) {
+    if (room.mode === 'stunt' && launchOnRamps(c)) {
       const top = p.rival ? 1 : 0;
       const n = lvl === 'hard' ? 2 + top + (Math.random() < 0.5 ? 1 : 0) : lvl === 'medium' ? 1 + top + (Math.random() < 0.4 ? 1 : 0) : (Math.random() < 0.5 ? 1 : 0) + (Math.random() < 0.25 ? 1 : 0);
       const failP = lvl === 'hard' ? 0.03 : lvl === 'medium' ? 0.08 : 0.2;
@@ -344,7 +344,7 @@ export function handleMessage(conn, raw, rooms) {
       if (m.laps) room.laps = Math.max(1, Math.min(10, m.laps | 0));
       if (typeof m.bots === 'boolean') room.fillBots = m.bots;
       if (m.difficulty && DIFFICULTY[m.difficulty]) room.difficulty = m.difficulty;
-      if (m.mode === 'quick' || m.mode === 'champ') { room.mode = m.mode; room.event = 1; room.totals = new Map(); }
+      if (m.mode === 'quick' || m.mode === 'champ' || m.mode === 'stunt') { room.mode = m.mode; room.event = 1; room.totals = new Map(); }
       broadcast(room, lobbyState(room));
       break;
     }
@@ -372,7 +372,7 @@ export function handleMessage(conn, raw, rooms) {
       break;
     }
     case 'useitem': { // you throw the item you picked up (3 s between throws)
-      if (!room || !me || room.status !== 'racing' || me.isBot) return;
+      if (!room || !me || room.status !== 'racing' || me.isBot || room.mode !== 'stunt') return;
       const now = Date.now();
       if (me.itemAt && now - me.itemAt < 3000) return;
       const ok = useItem(room, me, m.item === 'bat' ? 'bat' : 'trap');

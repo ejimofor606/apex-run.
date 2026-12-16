@@ -17,7 +17,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2500);
-const { sun, setSky, boxes } = buildWorld(scene);
+const { sun, setSky, boxes, ramps } = buildWorld(scene);
 const hazards = new Map();   // fake item boxes in the road: id -> { id, s, d, by, mesh }
 const bats = new Map();      // death bats in flight: id -> { id, s, d, at, mesh }
 const booms = [];            // short explosion effects
@@ -273,7 +273,7 @@ function onLobby(m) {
   $('hostTag').textContent = isHost ? 'You are host' : 'Joined';
   document.querySelectorAll('#levels button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.level === S.level)));
   document.querySelectorAll('#modes button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === S.mode)));
-  $('modeNote').textContent = S.mode === 'champ' ? `${S.events} events, each on a different time of day. Points: 25, 20, 16, 13, 11, 10, 9, 8.` : 'One race. Race again when it ends.';
+  $('modeNote').textContent = S.mode === 'champ' ? `${S.events} events, each on a different time of day. Points: 25, 20, 16, 13, 11, 10, 9, 8.` : S.mode === 'stunt' ? 'One race with ramps, stunt boosts, item boxes, death bats and fake boxes.' : 'Classic: pure racing. Race again when it ends.';
   $('lapsVal').textContent = m.laps; $('botsToggle').checked = m.bots;
   $('settings').style.opacity = isHost ? 1 : 0.6; $('settings').style.pointerEvents = isHost ? 'auto' : 'none';
   $('startBtn').classList.toggle('hidden', !isHost);
@@ -384,6 +384,7 @@ function onCountdown(m) {
   for (const p of m.players) { const g = m.grid[p.id]; makeEntity(p, g.s, g.d); }
   showScreen(''); $('finish').classList.add('hidden'); $('bbr').classList.add('hidden');
   setSky(m.mode === 'champ' ? m.sky : 0); S.mode = m.mode || 'quick'; S.event = m.event || 1; S.events = m.events || 1;
+  for (const r of ramps) r.visible = S.mode === 'stunt';
   $('hud').classList.remove('hidden');
   $('lights').classList.remove('hidden'); $('go').classList.add('hidden');
   document.querySelectorAll('.gantry i').forEach((i) => i.classList.remove('on'));
@@ -629,7 +630,7 @@ function frame(nowMs) {
       while (S.acc >= 1 / 60 && guard++ < 15) {
         stepCar(car, inp, 1 / 60, slip);
         if (!S.finished && S.status === 'racing') {
-          if (launchOnRamps(car)) { S.trickN = 0; S.trickAnim = 0; S.shake = Math.max(S.shake || 0, 0.2); toast('Air! Tap TRICK or flick'); }
+          if (S.mode === 'stunt' && launchOnRamps(car)) { S.trickN = 0; S.trickAnim = 0; S.shake = Math.max(S.shake || 0, 0.2); toast('Air! Tap TRICK or flick'); }
           if (car.landed) {
             car.landed = false;
             const n = S.trickN || 0, bad = (S.trickAnim || 0) > 0.18;
@@ -643,7 +644,7 @@ function frame(nowMs) {
               send({ type: 'hzhit', id: h.id }); addBoom(h.s, h.d); scene.remove(h.mesh); hazards.delete(h.id); break;
             }
           }
-          for (const b of boxes) {
+          for (const b of (S.mode === 'stunt' ? boxes : [])) {
             const def = ITEMBOXES.find((x) => x.id === b.id); const lap = Math.floor(Math.max(0, car.s) / LAP);
             if (S.takenBox[b.id] !== lap && !S.item && hitsBox(car, def)) {
               S.takenBox[b.id] = lap; const total = S.players.length || 8;
@@ -683,10 +684,10 @@ function frame(nowMs) {
       }
     }
     me.s = car.s; me.d = car.d; me.v = car.v; me.yaw = car.yaw;
-    for (const bx of boxes) { const def = ITEMBOXES.find((x) => x.id === bx.id); bx.mesh.visible = S.takenBox[bx.id] !== Math.floor(Math.max(0, car.s) / LAP) || !S.takenBox.hasOwnProperty(bx.id); bx.mesh.rotation.y += dt * 1.6; bx.mesh.position.y = bx.baseY + Math.sin(nowMs / 350 + bx.id) * 0.15; }
+    for (const bx of boxes) { if (S.mode !== 'stunt') { bx.mesh.visible = false; continue; } const def = ITEMBOXES.find((x) => x.id === bx.id); bx.mesh.visible = S.takenBox[bx.id] !== Math.floor(Math.max(0, car.s) / LAP) || !S.takenBox.hasOwnProperty(bx.id); bx.mesh.rotation.y += dt * 1.6; bx.mesh.position.y = bx.baseY + Math.sin(nowMs / 350 + bx.id) * 0.15; }
     for (const h of hazards.values()) { h.mesh.rotation.y += dt * 1.6; h.mesh.position.y = 1.3 + Math.sin(nowMs / 350 + h.id) * 0.15; }
     $('trickBtn').classList.toggle('show', car.air > 0 && !S.finished);
-    $('itemBtn').classList.toggle('show', S.status === 'racing' && !S.finished);
+    $('itemBtn').classList.toggle('show', S.mode === 'stunt' && S.status === 'racing' && !S.finished);
     // death bats in flight
     for (const [id, b] of bats) { if (nowMs - b.at > 600) { scene.remove(b.mesh); bats.delete(id); continue; }
       const sv = b.s + 125 * Math.min(0.25, (nowMs - b.at) / 1000), w = worldPos(sv, b.d);
