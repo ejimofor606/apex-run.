@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { CFG, LAP, TRACK, trackAt, worldPos, newCarState, stepCar, botInput, inSlipstream, gearFor, CAR_COLORS, fmtTime, resolveCollisions, resolveObstacles } from './shared.js';
+import { CFG, LAP, TRACK, trackAt, worldPos, newCarState, stepCar, botInput, inSlipstream, gearFor, CAR_COLORS, fmtTime, resolveCollisions, resolveObstacles, takeBoostPads, hitsHazard, spinOut, shuntHit } from './shared.js';
 import { buildCar } from './car.js';
-import { buildWorld } from './world.js';
+import { buildWorld, makeOilMesh } from './world.js';
 import { LocalWS } from './solo.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +17,9 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2500);
-const { sun, setSky } = buildWorld(scene);
+const { sun, setSky, pads } = buildWorld(scene);
+const hazards = new Map();   // oil slicks on the road: id -> { id, s, d, by, mesh }
+function clearHazards() { for (const h of hazards.values()) scene.remove(h.mesh); hazards.clear(); }
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
@@ -63,7 +65,10 @@ function placeCar(e, dt) {
   const w = worldPos(e.s, e.d);
   const g = e.group;
   g.position.set(w.x, 0, w.z);
-  g.rotation.y = w.phi - e.yaw;
+  const spinning = e.car ? e.car.spinT > 0 : e.target.x;
+  if (spinning) e.spin += dt * 11;
+  else if (e.spin > 0) { const lim = Math.ceil(e.spin / (2 * Math.PI)) * 2 * Math.PI; e.spin = e.spin + dt * 11 >= lim ? 0 : e.spin + dt * 11; }
+  g.rotation.y = w.phi - e.yaw + e.spin;
   const parts = g.userData.parts;
   const vf = e.v / CFG.vmax;
   parts.rotation.z = -(e.yaw) * 0.25;
@@ -124,12 +129,46 @@ function onMsg(m) {
     case 'car': setTarget(m.id, m); break;
     case 'standings': S.standings = m.standings; for (const r of m.standings) if (r.finished) S.fin.set(r.id, r.time); if (!$('finish').classList.contains('hidden')) renderBoard(false); break;
     case 'results': onResults(m); break;
+    case 'hz': onHazard(m); break;
+    case 'shunted': {
+      const me = cars.get(S.me);
+      if (me && S.status === 'racing' && !S.finished) { shuntHit(me.car); S.shake = 0.5; S.stun = 0.6; toast(`Shunted by ${m.by}`, true); }
+      break;
+    }
+    case 'shuntres':
+      if (m.ok) { S.shuntCd = 6; toast(`Shunt on ${m.name}`); } else { S.shuntCd = 0.6; toast('No car in range', true); }
+      break;
   }
 }
+function onHazard(m) {
+  if (m.clear) { clearHazards(); return; }
+  if (m.add) {
+    const a = m.add;
+    if (hazards.has(a.id)) return;
+    const mesh = makeOilMesh();
+    const w = worldPos(a.s, a.d);
+    mesh.position.set(w.x, 0.08, w.z); mesh.rotation.y = w.phi;
+    scene.add(mesh);
+    hazards.set(a.id, { id: a.id, s: a.s, d: a.d, by: a.by, mesh });
+  }
+  if (m.del != null) { const h = hazards.get(m.del); if (h) { scene.remove(h.mesh); hazards.delete(m.del); } }
+}
+// oil charges and shunt button
+function setOil(n) { S.oil = Math.max(0, Math.min(2, n)); $('oilN').textContent = S.oil; $('oilBtn').classList.toggle('ready', S.oil > 0); }
+function dropOil() {
+  if (S.status !== 'racing' || S.finished || S.oil <= 0 || performance.now() < (S.oilLock || 0)) return;
+  S.oilLock = performance.now() + 4000; setOil(S.oil - 1); send({ type: 'oil' }); toast('Oil dropped');
+}
+function doShunt() {
+  if (S.status !== 'racing' || S.finished || (S.shuntCd || 0) > 0) return;
+  S.shuntCd = 6; send({ type: 'shunt' });   // the server answers with the result
+}
+$('oilBtn').onclick = (e) => { dropOil(); e.stopPropagation(); };
+$('shuntBtn').onclick = (e) => { doShunt(); e.stopPropagation(); };
 function setTarget(id, c) {
   const e = cars.get(id);
   if (!e || e.isMe) return;
-  e.target.s = c.s; e.target.d = c.d; e.target.v = c.v; e.target.yaw = c.y || 0; e.target.at = performance.now();
+  e.target.s = c.s; e.target.d = c.d; e.target.v = c.v; e.target.yaw = c.y || 0; e.target.x = c.x || 0; e.target.at = performance.now();
 }
 
 // ------------------------------------------------------------------ menus
@@ -255,7 +294,7 @@ addEventListener('pointermove', (e) => {
 });
 const release = (e) => { if (e.pointerId !== ctl.id) return; ctl.id = null; ctl.pointer = false; ctl.steer = 0; $('touch').classList.add('hidden'); };
 addEventListener('pointerup', release); addEventListener('pointercancel', release);
-addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; initAudio(); if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = true; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = true; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = true; });
+addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; initAudio(); if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = true; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = true; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = true; if (e.key === 'e') dropOil(); if (e.key === 'q') doShunt(); });
 addEventListener('keyup', (e) => { if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = false; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = false; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
 function readInput() {
@@ -295,6 +334,7 @@ function onCountdown(m) {
   S.status = 'countdown'; S.startAt = m.startAt; S.laps = m.laps;
   S.fin = new Map(); S.standings = []; S.awarded = false; S.finished = false; S.lapTimes = []; S.lapStart = 0; S.lapsDone = 0; S.bestLap = null;
   S.lastPos = 0; S.lightsDone = false; S.hintHide = 0;
+  S.slipT = 0; S.shuntCd = 3; S.oilLock = 0; setOil(1); clearHazards();
   clearCars();
   S.players = m.players;
   for (const p of m.players) { const g = m.grid[p.id]; makeEntity(p, g.s, g.d); }
@@ -544,6 +584,15 @@ function frame(nowMs) {
       S.contactCd -= rawDt;
       while (S.acc >= 1 / 60 && guard++ < 15) {
         stepCar(car, inp, 1 / 60, slip);
+        if (!S.finished && S.status === 'racing') {
+          if (takeBoostPads(car)) { S.shake = Math.max(S.shake || 0, 0.12); toast('BOOST'); }
+          for (const h of hazards.values()) {
+            if (h.by !== S.me && hitsHazard(car, h)) {
+              spinOut(car); S.shake = 0.5; toast('Oil! Spun out', true);
+              send({ type: 'hzhit', id: h.id }); scene.remove(h.mesh); hazards.delete(h.id); break;
+            }
+          }
+        }
         // solid cars: you cannot drive through anyone, only pass alongside
         resolveCollisions([mine, ...refs], (a, b) => {
           if ((a.car === car || b.car === car) && S.contactCd <= 0) {
@@ -561,14 +610,21 @@ function frame(nowMs) {
         S.shake = Math.max(S.shake || 0, 0.14);               // rumble on the grass
         if (performance.now() - (S.offAt || 0) > 1500) { S.offAt = performance.now(); toast('Off track', true); }
       }
+      // earn oil by slipstreaming for 3 s or by finishing a lap
+      if (slip && S.status === 'racing' && !S.finished) { S.slipT += rawDt; if (S.slipT >= 3) { S.slipT = 0; if (S.oil < 2) { setOil(S.oil + 1); toast('Oil ready'); } } }
+      S.shuntCd = Math.max(0, (S.shuntCd || 0) - rawDt);
+      const sb = $('shuntBtn'); sb.style.setProperty('--cd', String(Math.min(1, S.shuntCd / 6))); sb.classList.toggle('ready', S.shuntCd <= 0);
       const done = Math.floor(Math.max(0, car.s) / LAP);
-      if (done > S.lapsDone && !S.finished) { S.lapsDone = done; onLapOrFinish(me, raceMs); }
+      if (done > S.lapsDone && !S.finished) { S.lapsDone = done; if (S.oil < 2 && done < S.laps) setOil(S.oil + 1); onLapOrFinish(me, raceMs); }
       if (nowMs - S.lastSend > 50 && S.status === 'racing') {
         S.lastSend = nowMs;
-        send({ type: 'st', s: car.s, d: car.d, v: car.v, y: car.yaw, t: raceMs });
+        send({ type: 'st', s: car.s, d: car.d, v: car.v, y: car.yaw, t: raceMs, b: car.boostT > 0 ? 1 : 0, x: car.spinT > 0 ? 1 : 0 });
       }
     }
     me.s = car.s; me.d = car.d; me.v = car.v; me.yaw = car.yaw;
+    { const lap = Math.floor(Math.max(0, car.s) / LAP); const pl = car.padLap;
+      for (let i = 0; i < pads.length; i++) pads[i].visible = !pl || pl[i] < lap; }
+    $('hud').classList.toggle('boosting', car.boostT > 0);
 
     // other cars: smooth toward the latest report
     for (const e of cars.values()) {
@@ -609,7 +665,7 @@ function frame(nowMs) {
     S.shake = Math.max(0, (S.shake || 0) - dt);
     if (S.shake > 0) { camera.position.x += (Math.random() - 0.5) * S.shake * 1.2; camera.position.y += (Math.random() - 0.5) * S.shake * 0.8; }
     camera.lookAt(w.x + fx * cm.look, 0.9, w.z + fz * cm.look);
-    camera.fov += ((cm.fov + vf * 18) - camera.fov) * Math.min(1, dt * 4);
+    camera.fov += ((cm.fov + vf * 18 + (car.boostT > 0 ? 10 : 0)) - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
     sun.position.set(w.x - 120, 180, w.z + 90); sun.target.position.set(w.x, 0, w.z);
     updateTags();
@@ -637,4 +693,4 @@ function frame(nowMs) {
 showScreen('home');
 showPreview();
 requestAnimationFrame(frame);
-window.__apex = { S, cars, ctl, camera, renderer, scene };
+window.__apex = { S, cars, ctl, camera, renderer, scene, hazards, pads };

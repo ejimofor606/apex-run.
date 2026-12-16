@@ -1,6 +1,6 @@
 // F1 Apex Run on Cloudflare: static files come from ./public, each race room is one Durable Object.
 import { DurableObject } from 'cloudflare:workers';
-import { handleMessage, handleClose } from './game-core.js';
+import { handleMessage, handleClose } from './public/game-core.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => {

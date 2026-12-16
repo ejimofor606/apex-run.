@@ -121,6 +121,39 @@ export function worldPos(s, d, out = { x: 0, z: 0, phi: 0 }) {
 // Staggered starting grid like the real thing: two lanes, every car 8 m behind the one in front.
 export function gridSlot(i) { return { s: -(10 + i * 8), d: i % 2 === 0 ? -4.2 : 4.2 }; }
 
+// ---- boost pads: glowing pads on the road, one grab per lap per car
+export const BOOSTS = [
+  { s: 150, d: 0 }, { s: 390, d: -4.5 }, { s: 640, d: 4.5 }, { s: 890, d: -3 },
+  { s: 1110, d: 3.5 }, { s: 1340, d: -4 }, { s: 1570, d: 1 },
+];
+export const BOOST_SECS = 2.2;
+export function takeBoostPads(c) {
+  const lap = Math.floor(Math.max(0, c.s) / LAP);
+  if (!c.padLap) c.padLap = new Array(BOOSTS.length).fill(-1);
+  const sl = ((c.s % LAP) + LAP) % LAP;
+  for (let i = 0; i < BOOSTS.length; i++) {
+    if (c.padLap[i] >= lap) continue;
+    const p = BOOSTS[i];
+    if (Math.abs(wrapDs(sl - p.s)) < 3.4 && Math.abs(c.d - p.d) < 2.8) { c.padLap[i] = lap; c.boostT = BOOST_SECS; return true; }
+  }
+  return false;
+}
+
+// ---- oil slicks: dropped behind a car, they spin out whoever drives over them
+export const OIL_LIFE = 14;
+export function hitsHazard(c, h) { return Math.abs(wrapDs(c.s - h.s)) < 2.8 && Math.abs(c.d - h.d) < 2.6; }
+export function spinOut(c) { c.spinT = 1.3; c.v *= 0.6; c.pedal = 0; }
+export function shuntHit(c) { c.stunT = 0.9; c.v *= 0.72; c.pedal = 0; }
+// nearest car just ahead that a shunt would reach
+export function shuntTarget(me, others) {
+  let best = null, bd = 1e9;
+  for (const o of others) {
+    const ds = wrapDs(o.s - me.s), dd = o.d - me.d;
+    if (ds > 0 && ds <= 15 && Math.abs(dd) < 3.2 && ds < bd) { best = o; bd = ds; }
+  }
+  return best;
+}
+
 export function newCarState(s = 0, d = 0) {
   return { s, d, v: 0, lat: 0, steer: 0, pedal: 0, yaw: 0, offTrack: false, wall: false, slip: false };
 }
@@ -128,6 +161,11 @@ export function newCarState(s = 0, d = 0) {
 // One physics step. input = { throttle: bool, steer: -1..1 }
 export function stepCar(c, input, dt, slip = false) {
   const t = trackAt(c.s);
+  // special states: stunned (no drive), spinning out on oil, boosting
+  if (c.stunT > 0) { c.stunT -= dt; input = { throttle: false, steer: input.steer }; }
+  if (c.spinT > 0) { c.spinT -= dt; input = { throttle: false, steer: Math.sin(c.spinT * 15) * 0.95 }; c.v = Math.max(0, c.v - 10 * dt); }
+  const boosting = c.boostT > 0;
+  if (boosting) c.boostT -= dt;
   const off = Math.abs(c.d) > CFG.halfWidth + CFG.kerb;        // grass / gravel
   const onKerb = !off && Math.abs(c.d) > CFG.halfWidth;         // kerb strip
   c.offTrack = off; c.onKerb = onKerb;
@@ -138,8 +176,8 @@ export function stepCar(c, input, dt, slip = false) {
   const rate = input.throttle ? 2.6 : 6;
   c.pedal += Math.sign(target - c.pedal) * Math.min(Math.abs(target - c.pedal), rate * dt);
 
-  let vmax = CFG.vmax * (c.topMul || 1) * (slip ? 1.05 : 1) * (off ? 0.38 : onKerb ? 0.93 : 1);
-  const power = 26 * (c.accelMul || 1) * Math.pow(Math.max(0, 1 - c.v / vmax), 1.15) + (slip ? 7 : 0);
+  let vmax = CFG.vmax * (c.topMul || 1) * (slip ? 1.05 : 1) * (boosting ? 1.12 : 1) * (off ? 0.38 : onKerb ? 0.93 : 1);
+  const power = 26 * (c.accelMul || 1) * Math.pow(Math.max(0, 1 - c.v / vmax), 1.15) + (slip ? 7 : 0) + (boosting ? 22 : 0);
   const drag = 7 + 0.0045 * c.v * c.v;
   let a = c.pedal * power - (1 - c.pedal) * drag;
   a -= Math.abs(c.steer) * c.v * 0.07;      // steering scrubs speed
@@ -201,7 +239,7 @@ export function botInput(c, skill, laneBias = 0, top = 1, others = null) {
   const cornerFactor = 0.74 + 1.3 * (skill - 0.8);   // better drivers carry more speed through corners
   // top speed is the same maximum for everyone; skill only decides how hard a driver takes the corners
   c.topMul = top; c.accelMul = 1;   // same acceleration as the player
-  let vTarget = Math.min(CFG.vmax * top, vCorner * cornerFactor);
+  let vTarget = Math.min(CFG.vmax * top * (c.boostT > 0 ? 1.1 : 1), vCorner * cornerFactor);
   let dTarget = -sign * Math.min(5.5, worst * 160) + laneBias;
 
   // traffic: steer around a car ahead (pass alongside, never through) and lift if boxed in

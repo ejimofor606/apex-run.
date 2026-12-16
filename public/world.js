@@ -1,6 +1,6 @@
 // The circuit and its surroundings: asphalt, kerbs, walls, grass, trees, grandstand, gantry, sky.
 import * as THREE from 'three';
-import { gridSlot, TRACK, CFG, trackAt } from './shared.js';
+import { BOOSTS, gridSlot, worldPos, TRACK, CFG, trackAt } from './shared.js';
 
 function noiseTexture(size, base, vary, repeatX, repeatY, dots = 0) {
   const c = document.createElement('canvas');
@@ -324,7 +324,37 @@ export function buildWorld(scene) {
     hemi.intensity = p.hemi; hemi.color.setHex(p.hemiC);
     sun.intensity = p.sun; sun.color.setHex(p.sunC);
   };
-  return { sun, setSky };
+  // boost pads: glowing chevrons on the road
+  const padTex = (() => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(0,255,170,0.75)'; g.fillRect(0, 0, 128, 256);
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(0, 0, 128, 40);
+    g.strokeStyle = '#ffffff'; g.lineWidth = 14; g.lineJoin = 'round'; g.lineCap = 'round';
+    for (let i = 0; i < 3; i++) { const y = 200 - i * 62; g.beginPath(); g.moveTo(22, y); g.lineTo(64, y - 38); g.lineTo(106, y); g.stroke(); }
+    g.strokeStyle = '#eafff7'; g.lineWidth = 4; g.strokeRect(5, 5, 118, 246);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const pads = BOOSTS.map((b) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 9), new THREE.MeshBasicMaterial({ map: padTex, fog: false, toneMapped: false, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    const w = worldPos(b.s, b.d);
+    m.position.set(w.x, 0.07, w.z);
+    m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = w.phi + Math.PI;
+    scene.add(m);
+    return m;
+  });
+  return { sun, setSky, pads };
+}
+
+// an oil slick lying on the road
+export function makeOilMesh() {
+  const g = new THREE.Group();
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(2.6, 28), new THREE.MeshBasicMaterial({ color: 0x07070d, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
+  const sheen = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.7, 28), new THREE.MeshBasicMaterial({ color: 0x6a5cff, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
+  blob.rotation.x = -Math.PI / 2; sheen.rotation.x = -Math.PI / 2; sheen.position.set(0.4, 0.01, -0.3);
+  blob.scale.set(1, 1.15, 1);
+  g.add(blob, sheen);
+  return g;
 }
 
 function mulberry(a) {

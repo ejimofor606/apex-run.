@@ -184,3 +184,14 @@ body.solo #lobby #grid,body.solo #lobby .label.spread{display:none}
 #cam{bottom:calc(env(safe-area-inset-bottom,0px) + 204px)}
 @keyframes bbin{from{opacity:.4;transform:translateY(8px)}to{opacity:1;transform:none}}
 #touchRing,#touchDot{display:none!important}
+
+/* oil and shunt buttons */
+.act{position:absolute;pointer-events:auto;right:10px;width:62px;height:62px;border-radius:50%;border:2px solid var(--line2);background:rgba(11,22,32,.78);color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;font-family:var(--head,inherit);cursor:pointer;opacity:.55;overflow:hidden}
+.act span{font-size:10px;letter-spacing:.08em;font-weight:700;line-height:1;margin-top:1px}
+.act.ready{opacity:1;border-color:#ff9a3d;color:#ffd7a8;box-shadow:0 0 14px rgba(255,140,40,.45)}
+#oilBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 270px)}
+#shuntBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 340px)}
+#shuntBtn::after{content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--cd,0)*100%);background:rgba(255,255,255,.16)}
+#oilBtn i{position:absolute;top:2px;right:6px;font-style:normal;font-size:12px;font-weight:700;color:#ffb35c}
+#hud.boosting #speed{color:#7dffd8;text-shadow:0 0 14px rgba(60,255,200,.7)}
+#hud.boosting::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(60,255,200,.22) 100%)}
