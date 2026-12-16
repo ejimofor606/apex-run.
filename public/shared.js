@@ -17,7 +17,7 @@ const CONTROL = [
   [250, 190], [190, 215], [185, 300], [110, 360], [-10, 350], [-90, 290],
   [-80, 190], [-150, 130], [-150, 50], [-80, 0],
 ];
-const SCALE = 1.0;
+const SCALE = 1.85;
 
 function catmull(p0, p1, p2, p3, t) {
   // centripetal Catmull-Rom, one segment (Barry-Goldman)
@@ -121,38 +121,63 @@ export function worldPos(s, d, out = { x: 0, z: 0, phi: 0 }) {
 // Staggered starting grid like the real thing: two lanes, every car 8 m behind the one in front.
 export function gridSlot(i) { return { s: -(10 + i * 8), d: i % 2 === 0 ? -4.2 : 4.2 }; }
 
-// ---- boost pads: glowing pads on the road, one grab per lap per car
-export const BOOSTS = [
-  { s: 150, d: 0 }, { s: 390, d: -4.5 }, { s: 640, d: 4.5 }, { s: 890, d: -3 },
-  { s: 1110, d: 3.5 }, { s: 1340, d: -4 }, { s: 1570, d: 1 },
-];
-export const BOOST_SECS = 2.2;
-export function takeBoostPads(c) {
-  const lap = Math.floor(Math.max(0, c.s) / LAP);
-  if (!c.padLap) c.padLap = new Array(BOOSTS.length).fill(-1);
+// ---- stunts, items and traps ------------------------------------------------
+// Jump ramps and item boxes sit on the straightest parts of the lap.
+function pickStraights() {
+  const STEP = 10, n = Math.floor(LAP / STEP);
+  const k = (i) => Math.abs(TRACK.kappa[Math.floor(((i * STEP) % LAP) / TRACK.step) % TRACK.N]);
+  const cand = [];
+  for (let i = 0; i < n; i++) {
+    const s = i * STEP;
+    if (s > LAP - 560 || s < 350) continue;            // keep the start straight clear
+    let worst = 0;
+    for (let w = -10; w <= 16; w++) worst = Math.max(worst, k(i + w));
+    cand.push({ s, worst });
+  }
+  cand.sort((p, q) => p.worst - q.worst);
+  const picked = [];
+  for (const c of cand) {
+    if (picked.every((p) => Math.abs(p.s - c.s) > 650)) picked.push(c);
+    if (picked.length === 4) break;
+  }
+  return picked.map((p) => p.s).sort((x, y) => x - y);
+}
+const _ST = pickStraights();
+export const RAMPS = _ST.map((s) => ({ s, d: 0 }));
+export const RAMP_HS = 5, RAMP_HW = 6;
+// item boxes in groups of three, spread between the ramps
+export const ITEMBOXES = [];
+_ST.forEach((s, gi) => {
+  const gs = (s + LAP * 0.125) % LAP;
+  [-6, 0, 6].forEach((d, bi) => ITEMBOXES.push({ s: gs, d, id: gi * 3 + bi }));
+});
+
+export function launchOnRamps(c) {
+  if (c.air > 0 || c.v < 35) return false;
   const sl = ((c.s % LAP) + LAP) % LAP;
-  for (let i = 0; i < BOOSTS.length; i++) {
-    if (c.padLap[i] >= lap) continue;
-    const p = BOOSTS[i];
-    if (Math.abs(wrapDs(sl - p.s)) < 3.4 && Math.abs(c.d - p.d) < 2.8) { c.padLap[i] = lap; c.boostT = BOOST_SECS; return true; }
+  for (const r of RAMPS) {
+    if (Math.abs(wrapDs(sl - r.s)) < RAMP_HS && Math.abs(c.d - r.d) < RAMP_HW) {
+      c.airTotal = 0.75 + c.v / 85; c.air = c.airTotal; c.airT = 0;
+      c.airPeak = 1.2 + c.v / 40; c.trickDone = 0; c.landed = false;
+      return true;
+    }
   }
   return false;
 }
-
-// ---- oil slicks: dropped behind a car, they spin out whoever drives over them
-export const OIL_LIFE = 14;
-export function hitsHazard(c, h) { return Math.abs(wrapDs(c.s - h.s)) < 2.8 && Math.abs(c.d - h.d) < 2.6; }
-export function spinOut(c) { c.spinT = 1.3; c.v *= 0.6; c.pedal = 0; }
-export function shuntHit(c) { c.stunT = 0.9; c.v *= 0.72; c.pedal = 0; }
-// nearest car just ahead that a shunt would reach
-export function shuntTarget(me, others) {
-  let best = null, bd = 1e9;
-  for (const o of others) {
-    const ds = wrapDs(o.s - me.s), dd = o.d - me.d;
-    if (ds > 0 && ds <= 15 && Math.abs(dd) < 3.2 && ds < bd) { best = o; bd = ds; }
-  }
-  return best;
+// boost from stunts: how many tricks in one jump -> 2x, 4x, 6x, 8x
+export const BOOST_TIERS = { 2: { k: 0.06, t: 1.2 }, 4: { k: 0.10, t: 1.9 }, 6: { k: 0.14, t: 2.7 }, 8: { k: 0.18, t: 3.6 } };
+export const trickMult = (n) => (n <= 0 ? 0 : Math.min(8, n * 2));
+export function giveBoost(c, mult) {
+  const tier = BOOST_TIERS[mult]; if (!tier) return;
+  c.boostT = Math.max(c.boostT || 0, tier.t); c.boostK = tier.k;
 }
+// crashes
+export function wipeout(c) { c.spinT = 1.0; c.stunT = 1.2; c.v *= 0.35; c.boostT = 0; c.pedal = 0; }   // landed badly
+export function killCar(c) { c.spinT = 1.2; c.stunT = 2.2; c.v *= 0.15; c.boostT = 0; c.pedal = 0; }     // death bat
+export function trapHit(c) { c.spinT = 1.4; c.stunT = 1.8; c.v *= 0.1; c.boostT = 0; c.pedal = 0; }      // fake box
+export function hitsHazard(c, h) { return !(c.air > 0) && Math.abs(wrapDs(c.s - h.s)) < 2.6 && Math.abs(c.d - h.d) < 2.4; }
+export function hitsBox(c, b) { return !(c.air > 0) && Math.abs(wrapDs(c.s - b.s)) < 3 && Math.abs(c.d - b.d) < 2.6; }
+export const TRAP_LIFE = 40;
 
 export function newCarState(s = 0, d = 0) {
   return { s, d, v: 0, lat: 0, steer: 0, pedal: 0, yaw: 0, offTrack: false, wall: false, slip: false };
@@ -166,8 +191,17 @@ export function stepCar(c, input, dt, slip = false) {
   if (c.spinT > 0) { c.spinT -= dt; input = { throttle: false, steer: Math.sin(c.spinT * 15) * 0.95 }; c.v = Math.max(0, c.v - 10 * dt); }
   const boosting = c.boostT > 0;
   if (boosting) c.boostT -= dt;
-  const off = Math.abs(c.d) > CFG.halfWidth + CFG.kerb;        // grass / gravel
-  const onKerb = !off && Math.abs(c.d) > CFG.halfWidth;         // kerb strip
+  // in the air: no ground contact, only a little steering
+  const air = c.air > 0;
+  c.h = 0;
+  if (air) {
+    c.airT += dt; c.air -= dt;
+    const u = Math.min(1, c.airT / c.airTotal);
+    c.h = 4 * c.airPeak * u * (1 - u);
+    if (c.air <= 0) { c.air = 0; c.h = 0; c.landed = true; }
+  }
+  const off = !air && Math.abs(c.d) > CFG.halfWidth + CFG.kerb;        // grass / gravel
+  const onKerb = !air && !off && Math.abs(c.d) > CFG.halfWidth;         // kerb strip
   c.offTrack = off; c.onKerb = onKerb;
   c.slip = slip;
 
@@ -176,11 +210,11 @@ export function stepCar(c, input, dt, slip = false) {
   const rate = input.throttle ? 2.6 : 6;
   c.pedal += Math.sign(target - c.pedal) * Math.min(Math.abs(target - c.pedal), rate * dt);
 
-  let vmax = CFG.vmax * (c.topMul || 1) * (slip ? 1.05 : 1) * (boosting ? 1.12 : 1) * (off ? 0.38 : onKerb ? 0.93 : 1);
-  const power = 26 * (c.accelMul || 1) * Math.pow(Math.max(0, 1 - c.v / vmax), 1.15) + (slip ? 7 : 0) + (boosting ? 22 : 0);
+  let vmax = CFG.vmax * (c.topMul || 1) * (slip ? 1.05 : 1) * (boosting ? 1 + (c.boostK || 0.1) : 1) * (off ? 0.38 : onKerb ? 0.93 : 1);
+  const power = 26 * (c.accelMul || 1) * Math.pow(Math.max(0, 1 - c.v / vmax), 1.15) + (slip ? 7 : 0) + (boosting ? 180 * (c.boostK || 0.1) : 0);
   const drag = 7 + 0.0045 * c.v * c.v;
   let a = c.pedal * power - (1 - c.pedal) * drag;
-  a -= Math.abs(c.steer) * c.v * 0.07;      // steering scrubs speed
+  if (!air) a -= Math.abs(c.steer) * c.v * 0.07;      // steering scrubs speed
   if (off) a -= 32 * Math.min(1, c.v / 30);   // grass and gravel slow you hard, but never trap you: a slow car can always crawl back
   else if (onKerb) a -= 4;
   if (c.wall) a -= 30;
@@ -188,8 +222,8 @@ export function stepCar(c, input, dt, slip = false) {
 
   // steering
   c.steer += (input.steer - c.steer) * Math.min(1, dt * 9);
-  const authority = 11 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7);
-  const push = t.kappa * c.v * c.v * CFG.push;
+  const authority = 11 * (1 - 0.4 * c.v / CFG.vmax) * Math.min(1, c.v / 7) * (air ? 0.35 : 1);
+  const push = t.kappa * c.v * c.v * CFG.push * (air ? 0.3 : 1);
   c.lat = c.steer * authority + push;
   c.d += c.lat * dt;
 
@@ -239,7 +273,7 @@ export function botInput(c, skill, laneBias = 0, top = 1, others = null) {
   const cornerFactor = 0.74 + 1.3 * (skill - 0.8);   // better drivers carry more speed through corners
   // top speed is the same maximum for everyone; skill only decides how hard a driver takes the corners
   c.topMul = top; c.accelMul = 1;   // same acceleration as the player
-  let vTarget = Math.min(CFG.vmax * top * (c.boostT > 0 ? 1.1 : 1), vCorner * cornerFactor);
+  let vTarget = Math.min(CFG.vmax * top * (c.boostT > 0 ? 1 + (c.boostK || 0.1) : 1), vCorner * cornerFactor);
   let dTarget = -sign * Math.min(5.5, worst * 160) + laneBias;
 
   // traffic: steer around a car ahead (pass alongside, never through) and lift if boxed in
@@ -280,6 +314,7 @@ export function resolveCollisions(list, onHit) {
     for (let j = i + 1; j < list.length; j++) {
       const A = list[i], B = list[j];
       if (A.fixed && B.fixed) continue;
+      if (A.car.air > 0 || B.car.air > 0) continue;   // jumping cars fly over the traffic
       const ds = wrapDs(B.car.s - A.car.s), dd = B.car.d - A.car.d;
       if (Math.abs(ds) >= CAR_LEN || Math.abs(dd) >= CAR_W) continue;
       const px = CAR_LEN - Math.abs(ds), py = CAR_W - Math.abs(dd);

@@ -1,7 +1,7 @@
 // F1 Apex Run game core: rooms, bots, race timing and results.
 // Runs unchanged under Node (server.js) and inside a Cloudflare Durable Object (worker.js).
 // A "conn" is any object with send(string), readyState (1 = open) and the fields playerId / roomCode.
-import { takeBoostPads, hitsHazard, spinOut, shuntHit, shuntTarget, OIL_LIFE, gridSlot, CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './shared.js';
+import { launchOnRamps, giveBoost, trickMult, wipeout, killCar, trapHit, hitsHazard, hitsBox, ITEMBOXES, TRAP_LIFE, gridSlot, CFG, LAP, newCarState, stepCar, botInput, inSlipstream, CAR_COLORS, DIFFICULTY, botSkills, effSkill, effTop, resolveCollisions, EVENTS, scoreRace } from './shared.js';
 
 // ---------------------------------------------------------------- rooms
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -102,11 +102,13 @@ function startRace(room) {
   broadcast(room, { type: 'countdown', startAt: room.startAt, laps: room.laps, mode: room.mode, event: room.event, events: EVENTS.length, eventName: EVENTS[(room.event - 1) % EVENTS.length].name, sky: room.mode === 'champ' ? EVENTS[(room.event - 1) % EVENTS.length].sky : 0, grid, players: publicPlayers(room), lapLength: LAP });
   setTimeout(() => { if (room.status === 'countdown') room.status = 'racing'; }, 6000);
 
-  // rivals use oil and shunts on you: more on Hard, a little on Medium, never on Easy
-  const tac = room.difficulty === 'hard' ? { oil: [16, 24], shunt: [11, 17] } : room.difficulty === 'medium' ? { oil: [32, 44], shunt: [22, 32] } : null;
-  const rnd = (r) => r[0] + Math.random() * (r[1] - r[0]);
-  for (const p of room.players.values()) if (p.isBot) p.tac = tac && p.rival ? { oilAt: 14 + Math.random() * 8, shuntAt: 10 + Math.random() * 8, tac, rnd } : null;
-  room.hazards = new Map(); room.hzId = 1; room.simSec = 0;
+  // item use by bots: only the rival bots, only on Medium and Hard
+  const lvl = room.difficulty;
+  for (const p of room.players.values()) if (p.isBot) {
+    p.itemUser = p.rival && lvl !== 'easy';
+    p.item = null; p.itemAt = 0; p.boxLap = {}; p.plan = null;
+  }
+  room.hazards = new Map(); room.bats = new Map(); room.hzId = 1; room.simSec = 0; room.batCd = 8;
 
   let last = Date.now(), snapAcc = 0, acc = 0, simMs = 0, secAcc = 0;
   room.sim = setInterval(() => {
@@ -121,78 +123,121 @@ function startRace(room) {
       simMs += 1000 / 60; room.simSec = simMs / 1000;
       simStep(room, 1 / 60, simMs);
     }
-    tactics(room);
     snapAcc += 1 / 30;
     if (snapAcc >= 1 / 15 - 1e-6) {
       snapAcc = 0;
       const cars = [...room.players.values()];
       broadcast(room, {
         type: 'snap', t: simMs,
-        cars: cars.filter((p) => p.isBot).map((p) => ({ id: p.id, s: round(p.car.s), d: round(p.car.d), v: round(p.car.v), y: round(p.car.yaw, 3), b: p.car.boostT > 0 ? 1 : 0, x: p.car.spinT > 0 ? 1 : 0 })),
+        cars: cars.filter((p) => p.isBot).map((p) => ({ id: p.id, s: round(p.car.s), d: round(p.car.d), v: round(p.car.v), y: round(p.car.yaw, 3), b: p.car.boostT > 0 ? 1 : 0, x: p.car.spinT > 0 ? 1 : 0, h: round(p.car.h || 0), pt: round(botPitch(p), 2) })),
+        bats: [...room.bats.values()].map((b) => ({ id: b.id, s: round(b.s), d: round(b.d), tg: b.target })),
       });
     }
-    // oil slicks wear off
-    for (const [id, h] of room.hazards) if (room.simSec - h.t > OIL_LIFE) { room.hazards.delete(id); broadcast(room, { type: 'hz', del: id }); }
+    // fake boxes wear off
+    for (const [id, h] of room.hazards) if (room.simSec - h.t > TRAP_LIFE) { room.hazards.delete(id); broadcast(room, { type: 'hz', del: id }); }
     checkEnd(room, now);
   }, 1000 / 30);
 }
 
-// one 1/60 s physics step for every bot
+// how far a bot has rotated in the air (whole turns, so it lands straight)
+function botPitch(p) {
+  const c = p.car;
+  if (!(c.air > 0) || !p.plan) return 0;
+  return (c.airT / c.airTotal) * Math.PI * 2 * p.plan.n;
+}
+
+const rankOf = (room, p) => 1 + [...room.players.values()].filter((o) => o !== p && o.car.s > p.car.s).length;
+
+// one 1/60 s physics step for every bot, plus bats and traps
 function simStep(room, dt, raceMs) {
   const cars = [...room.players.values()];
   const leadS = Math.max(0, ...cars.filter((c) => !c.isBot).map((c) => c.car.s));
+  const lvl = room.difficulty;
   for (const p of cars) {
     if (!p.isBot) continue;
+    const c = p.car;
     const others = cars.filter((o) => o !== p).map((o) => o.car);
-    const input = botInput(p.car, effSkill(p, leadS), p.lane, effTop(p, leadS, room.laps), others);
-    const prevS = p.car.s;
-    stepCar(p.car, input, dt, inSlipstream(p.car, others));
+    const input = botInput(c, effSkill(p, leadS), p.lane, effTop(p, leadS, room.laps), others);
+    const prevS = c.s;
+    stepCar(c, input, dt, inSlipstream(c, others));
     p.prevS = prevS;
-    takeBoostPads(p.car);
+    // jump ramps: bots do tricks too. Harder levels land bigger combos
+    if (launchOnRamps(c)) {
+      const top = p.rival ? 1 : 0;
+      const n = lvl === 'hard' ? 2 + top + (Math.random() < 0.5 ? 1 : 0) : lvl === 'medium' ? 1 + top + (Math.random() < 0.4 ? 1 : 0) : (Math.random() < 0.5 ? 1 : 0) + (Math.random() < 0.25 ? 1 : 0);
+      const failP = lvl === 'hard' ? 0.03 : lvl === 'medium' ? 0.08 : 0.2;
+      p.plan = { n: Math.min(4, n), fail: Math.random() < failP };
+    }
+    if (c.landed) {
+      c.landed = false;
+      if (p.plan) { if (p.plan.fail) wipeout(c); else if (p.plan.n > 0) giveBoost(c, trickMult(p.plan.n)); p.plan = null; }
+    }
+    // item boxes
+    if (p.itemUser && !p.item) {
+      const lap = Math.floor(Math.max(0, c.s) / LAP);
+      for (const b of ITEMBOXES) {
+        if ((p.boxLap[b.id] ?? -1) >= lap || !hitsBox(c, b)) continue;
+        p.boxLap[b.id] = lap;
+        const rank = rankOf(room, p);
+        p.item = rank === 1 ? 'trap' : (Math.random() < (rank >= 5 ? 0.75 : 0.55) ? 'bat' : 'trap');
+        p.itemAt = room.simSec + (lvl === 'hard' ? 1 + Math.random() * 3 : 3 + Math.random() * 5);
+        break;
+      }
+    }
+    if (p.item && room.simSec > p.itemAt) useItem(room, p);
     for (const [id, h] of room.hazards) {
-      if (h.by !== p.id && hitsHazard(p.car, h)) { spinOut(p.car); room.hazards.delete(id); broadcast(room, { type: 'hz', del: id }); }
+      if (h.by !== p.id && hitsHazard(c, h)) { trapHit(c); room.hazards.delete(id); broadcast(room, { type: 'hz', del: id }); }
     }
   }
+  stepBats(room, dt);
   // solid cars: bots cannot drive through each other or through you
   resolveCollisions(cars.map((p) => ({ car: p.car, fixed: !p.isBot })));
   for (const p of cars) if (p.isBot) noteProgress(room, p, p.prevS, p.car.s, raceMs - dt * 1000, raceMs);
 }
 
-function dropOil(room, owner) {
-  const id = room.hzId++;
-  const h = { id, kind: 'oil', s: owner.car.s - 7, d: Math.max(-8, Math.min(8, owner.car.d)), by: owner.id, t: room.simSec };
-  room.hazards.set(id, h);
-  broadcast(room, { type: 'hz', add: { id, kind: 'oil', s: round(h.s), d: round(h.d), by: h.by } });
+// an item is used: the death bat flies at the leader, the fake box waits in the road behind you
+function useItem(room, p, item = p.item) {
+  const car = p.car;
+  if (item === 'bat') {
+    if (room.simSec < room.batCd || rankOf(room, p) === 1) return false;           // the leader cannot throw a bat forward
+    const cars = [...room.players.values()].filter((o) => o !== p);
+    const lead = cars.reduce((best, o) => (!best || o.car.s > best.car.s ? o : best), null);
+    if (!lead || lead.car.s <= car.s) return false;
+    const id = room.hzId++;
+    room.bats.set(id, { id, s: car.s + 8, d: car.d, by: p.id, target: lead.id, t: room.simSec, hit: new Set() });
+    room.batCd = room.simSec + 6;
+    if (lead.ws) send(lead.ws, { type: 'warn', kind: 'bat', by: p.name });
+  } else {
+    const id = room.hzId++;
+    const h = { id, kind: 'trap', s: car.s - 9, d: Math.max(-8, Math.min(8, car.d)), by: p.id, t: room.simSec };
+    room.hazards.set(id, h);
+    broadcast(room, { type: 'hz', add: { id, kind: 'trap', s: round(h.s), d: round(h.d), by: h.by } });
+  }
+  p.item = null;
+  return true;
 }
 
-// the shunt: nudges the nearest car just ahead of `from`
-function doShunt(room, from) {
-  const cars = [...room.players.values()].filter((p) => p !== from);
-  const target = shuntTarget(from.car, cars.map((p) => p.car));
-  const victim = target && cars.find((p) => p.car === target);
-  if (!victim) return null;
-  if (victim.isBot) shuntHit(victim.car);
-  else send(victim.ws, { type: 'shunted', by: from.name });
-  return victim;
-}
-
-// rival bots play dirty on a timer, only against human drivers close to them
-function tactics(room) {
+// the death bat: flies fast along the track toward the leader and wrecks every car it passes through
+function stepBats(room, dt) {
   const cars = [...room.players.values()];
-  const humans = cars.filter((p) => !p.isBot && p.finishTime == null);
-  for (const p of cars) {
-    if (!p.isBot || !p.tac || p.finishTime != null) continue;
-    const T = p.tac, t = room.simSec;
-    if (t > T.shuntAt && p.car.v > 30) {
-      const h = humans.find((x) => { const ds = wrapD(x.car.s - p.car.s); return ds > 0 && ds < 11 && Math.abs(x.car.d - p.car.d) < 2.6; });
-      if (h) { send(h.ws, { type: 'shunted', by: p.name }); T.shuntAt = t + T.rnd(T.tac.shunt); }
+  for (const [id, b] of room.bats) {
+    const target = room.players.get(b.target);
+    b.s += 125 * dt;
+    if (target) { const dd = target.car.d - b.d; b.d += Math.max(-16 * dt, Math.min(16 * dt, dd)); }
+    let done = !target || room.simSec - b.t > 16;
+    for (const o of cars) {
+      if (o.id === b.by || b.hit.has(o.id) || o.car.air > 0) continue;
+      if (Math.abs(wrapD(o.car.s - b.s)) < 3.6 && Math.abs(o.car.d - b.d) < 2.8) {
+        b.hit.add(o.id);
+        if (o.isBot) killCar(o.car); else send(o.ws, { type: 'killed', by: room.players.get(b.by) ? room.players.get(b.by).name : 'Rival' });
+        broadcast(room, { type: 'fx', kind: 'boom', s: round(o.car.s), d: round(o.car.d) });
+        if (o.id === b.target) done = true;
+      }
     }
-    if (t > T.oilAt && p.car.v > 40) {
-      const h = humans.find((x) => { const ds = wrapD(p.car.s - x.car.s); return ds > 10 && ds < 34 && Math.abs(x.car.d - p.car.d) < 7; });
-      if (h) { dropOil(room, p); T.oilAt = t + T.rnd(T.tac.oil); }
-    }
+    if (done) room.bats.delete(id);
   }
 }
+
 const wrapD = (ds) => ((ds + LAP / 2) % LAP + LAP) % LAP - LAP / 2;
 const round = (x, k = 2) => Math.round(x * 10 ** k) / 10 ** k;
 
@@ -318,37 +363,30 @@ export function handleMessage(conn, raw, rooms) {
       if (!isFinite(s) || !isFinite(t)) return;
       const prevS = me.car.s, prevT = me.lastT;
       me.car.s = s; me.car.d = Number(m.d) || 0; me.car.v = Number(m.v) || 0; me.car.yaw = Number(m.y) || 0;
+      me.car.air = Number(m.h) > 0.4 ? 1 : 0;   // airborne cars fly over bats and traps
       if (t > prevT) noteProgress(room, me, prevS, s, prevT, t);
       me.lastT = t;
       // relay to everyone else
-      const msg = JSON.stringify({ type: 'car', id: me.id, s: round(s), d: round(me.car.d), v: round(me.car.v), y: round(me.car.yaw, 3), b: m.b ? 1 : 0, x: m.x ? 1 : 0 });
+      const msg = JSON.stringify({ type: 'car', id: me.id, s: round(s), d: round(me.car.d), v: round(me.car.v), y: round(me.car.yaw, 3), b: m.b ? 1 : 0, x: m.x ? 1 : 0, h: round(m.h || 0), pt: round(m.pt || 0, 2), rl: round(m.rl || 0, 2) });
       for (const p of room.players.values()) if (!p.isBot && p !== me && p.ws && p.ws.readyState === 1) p.ws.send(msg);
       break;
     }
-    case 'oil': { // drop an oil slick behind your car (4 s between drops)
+    case 'useitem': { // you throw the item you picked up (3 s between throws)
       if (!room || !me || room.status !== 'racing' || me.isBot) return;
       const now = Date.now();
-      if (me.oilAt && now - me.oilAt < 4000) return;
-      me.oilAt = now;
-      dropOil(room, me);
+      if (me.itemAt && now - me.itemAt < 3000) return;
+      const ok = useItem(room, me, m.item === 'bat' ? 'bat' : 'trap');
+      if (ok) me.itemAt = now;
+      send(ws, { type: 'itemres', ok, item: m.item });
       break;
     }
-    case 'shunt': { // nudge the car just ahead (6 s between shunts)
-      if (!room || !me || room.status !== 'racing' || me.isBot) return;
-      const now = Date.now();
-      if (me.shuntAt && now - me.shuntAt < 6000) return;
-      const victim = doShunt(room, me);
-      if (victim) me.shuntAt = now;
-      send(ws, { type: 'shuntres', ok: !!victim, name: victim ? victim.name : null });
-      break;
-    }
-    case 'hzhit': { // you drove over an oil slick: it is used up
+    case 'hzhit': { // you drove over a fake box: it is used up
       if (!room || !me || room.status !== 'racing') return;
       const h = room.hazards && room.hazards.get(m.id | 0);
       if (!h || h.by === me.id) return;
       if (Math.abs(wrapD(me.car.s - h.s)) > 12) return;
       room.hazards.delete(h.id);
-      broadcast(room, { type: 'hz', del: h.id });
+      broadcast(room, { type: 'hz', del: h.id, boom: 1 });
       break;
     }
     case 'next':

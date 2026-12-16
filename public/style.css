@@ -189,9 +189,17 @@ body.solo #lobby #grid,body.solo #lobby .label.spread{display:none}
 .act{position:absolute;pointer-events:auto;right:10px;width:62px;height:62px;border-radius:50%;border:2px solid var(--line2);background:rgba(11,22,32,.78);color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;font-family:var(--head,inherit);cursor:pointer;opacity:.55;overflow:hidden}
 .act span{font-size:10px;letter-spacing:.08em;font-weight:700;line-height:1;margin-top:1px}
 .act.ready{opacity:1;border-color:#ff9a3d;color:#ffd7a8;box-shadow:0 0 14px rgba(255,140,40,.45)}
-#oilBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 270px)}
-#shuntBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 340px)}
-#shuntBtn::after{content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--cd,0)*100%);background:rgba(255,255,255,.16)}
-#oilBtn i{position:absolute;top:2px;right:6px;font-style:normal;font-size:12px;font-weight:700;color:#ffb35c}
-#hud.boosting #speed{color:#7dffd8;text-shadow:0 0 14px rgba(60,255,200,.7)}
-#hud.boosting::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(60,255,200,.22) 100%)}
+#itemBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 200px);width:72px;height:72px;display:none;opacity:.9}
+#itemBtn.show{display:flex}
+#itemBtn:not(.ready){opacity:.35}
+#itemBtn[data-item=bat]{border-color:#b56cff;color:#e3c4ff;box-shadow:0 0 16px rgba(170,90,255,.6)}
+#itemBtn[data-item=trap]{border-color:#ffb02e;color:#ffe3a0;box-shadow:0 0 16px rgba(255,170,40,.55)}
+#trickBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 290px);width:84px;height:84px;display:none;opacity:1;border-color:#3dffb0;color:#b9ffe5;box-shadow:0 0 18px rgba(60,255,170,.6)}
+#trickBtn.show{display:flex}
+#trickBtn span{font-size:15px}
+#combo{position:absolute;left:0;right:0;top:34%;text-align:center;font-family:var(--disp);font-style:italic;font-weight:800;font-size:84px;color:#3dffb0;text-shadow:0 4px 0 #0a3a2a,0 0 24px rgba(60,255,170,.6);pointer-events:none}
+#combo.pulse{animation:pop .25s ease-out}
+#warn{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px 20px rgba(255,40,60,.75);opacity:0}
+#warn.bat.go{animation:warnf 1.4s ease-out}
+#warn:not(.bat).go{animation:warnf .7s ease-out}
+@keyframes warnf{0%{opacity:1}100%{opacity:0}}

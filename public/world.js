@@ -1,6 +1,6 @@
 // The circuit and its surroundings: asphalt, kerbs, walls, grass, trees, grandstand, gantry, sky.
 import * as THREE from 'three';
-import { BOOSTS, gridSlot, worldPos, TRACK, CFG, trackAt } from './shared.js';
+import { RAMPS, RAMP_HS, RAMP_HW, ITEMBOXES, gridSlot, worldPos, TRACK, CFG, trackAt } from './shared.js';
 
 function noiseTexture(size, base, vary, repeatX, repeatY, dots = 0) {
   const c = document.createElement('canvas');
@@ -269,17 +269,17 @@ export function buildWorld(scene) {
   const rng = mulberry(7);
   const trunkGeo = new THREE.CylinderGeometry(0.25, 0.4, 3.2, 6); trunkGeo.translate(0, 1.6, 0);
   const crownGeo = new THREE.IcosahedronGeometry(2.4, 0); crownGeo.translate(0, 5.2, 0);
-  const treeCount = 420;
+  const treeCount = 760;
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x5b4330, roughness: 1 }), treeCount);
   const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: 0x3f7a3a, roughness: 0.9, flatShading: true }), treeCount);
   const frondGeo = new THREE.ConeGeometry(0.7, 5.2, 4); frondGeo.rotateX(Math.PI / 2); frondGeo.translate(0, 0, 2.6);
-  const palmCount = 120;
+  const palmCount = 220;
   const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.34, 8, 6).translate(0, 4, 0), new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 1 }), palmCount);
   const fronds = new THREE.InstancedMesh(frondGeo, new THREE.MeshStandardMaterial({ color: 0x4d8f3b, roughness: 0.9, flatShading: true, side: THREE.DoubleSide }), palmCount * 6);
   const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e4 = new THREE.Euler(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
   let ti = 0, pi = 0, tries = 0;
-  while ((ti < treeCount || pi < palmCount) && tries++ < 20000) {
-    const x = -450 + rng() * 1100, z = -380 + rng() * 1000;
+  while ((ti < treeCount || pi < palmCount) && tries++ < 60000) {
+    const x = -700 + rng() * 1800, z = -600 + rng() * 1500;
     const d = minDist(x, z);
     if (d < (CFG.wall + 14)) continue;
     // keep stand area clear
@@ -324,37 +324,86 @@ export function buildWorld(scene) {
     hemi.intensity = p.hemi; hemi.color.setHex(p.hemiC);
     sun.intensity = p.sun; sun.color.setHex(p.sunC);
   };
-  // boost pads: glowing chevrons on the road
-  const padTex = (() => {
-    const c = document.createElement('canvas'); c.width = 128; c.height = 256;
-    const g = c.getContext('2d');
-    g.fillStyle = 'rgba(0,255,170,0.75)'; g.fillRect(0, 0, 128, 256);
-    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(0, 0, 128, 40);
-    g.strokeStyle = '#ffffff'; g.lineWidth = 14; g.lineJoin = 'round'; g.lineCap = 'round';
-    for (let i = 0; i < 3; i++) { const y = 200 - i * 62; g.beginPath(); g.moveTo(22, y); g.lineTo(64, y - 38); g.lineTo(106, y); g.stroke(); }
-    g.strokeStyle = '#eafff7'; g.lineWidth = 4; g.strokeRect(5, 5, 118, 246);
-    const t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t;
-  })();
-  const pads = BOOSTS.map((b) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 9), new THREE.MeshBasicMaterial({ map: padTex, fog: false, toneMapped: false, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-    const w = worldPos(b.s, b.d);
-    m.position.set(w.x, 0.07, w.z);
-    m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = w.phi + Math.PI;
-    scene.add(m);
-    return m;
+  // jump ramps and item boxes on the straights
+  const ramps = RAMPS.map((r) => {
+    const w = worldPos(r.s, r.d);
+    const g = makeRampMesh();
+    g.position.set(w.x, 0, w.z); g.rotation.y = w.phi;
+    scene.add(g);
+    return g;
   });
-  return { sun, setSky, pads };
+  const boxes = ITEMBOXES.map((b) => {
+    const w = worldPos(b.s, b.d);
+    const mesh = makeBoxMesh(false);
+    mesh.position.set(w.x, 1.3, w.z);
+    scene.add(mesh);
+    return { id: b.id, mesh, baseY: 1.3 };
+  });
+  return { sun, setSky, ramps, boxes };
 }
 
-// an oil slick lying on the road
-export function makeOilMesh() {
+// a wedge ramp: low at the back, a lip at the front. Faces +z, centred on the track position.
+function makeRampMesh() {
+  const w = RAMP_HW, l = RAMP_HS, H = 1.1;
+  const v = (x, y, z) => [x, y, z];
+  const A = v(-w, 0, -l), B = v(w, 0, -l), C = v(-w, H, l), D = v(w, H, l), E = v(-w, 0, l), F = v(w, 0, l);
+  const tri = (p, q, r) => [...p, ...q, ...r];
+  const pos = new Float32Array([
+    ...tri(A, D, B), ...tri(A, C, D),          // slope
+    ...tri(C, F, D), ...tri(C, E, F),          // front face
+    ...tri(A, E, C), ...tri(B, D, F),          // sides
+  ]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
   const g = new THREE.Group();
-  const blob = new THREE.Mesh(new THREE.CircleGeometry(2.6, 28), new THREE.MeshBasicMaterial({ color: 0x07070d, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
-  const sheen = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.7, 28), new THREE.MeshBasicMaterial({ color: 0x6a5cff, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
-  blob.rotation.x = -Math.PI / 2; sheen.rotation.x = -Math.PI / 2; sheen.position.set(0.4, 0.01, -0.3);
-  blob.scale.set(1, 1.15, 1);
-  g.add(blob, sheen);
+  const body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xff9b2f, roughness: 0.7, flatShading: true, side: THREE.DoubleSide }));
+  g.add(body);
+  // white chevrons along the slope
+  for (let i = 0; i < 3; i++) {
+    const z = -l + 2 + i * 3, y = (H * (z + l)) / (2 * l) + 0.04;
+    const c = new THREE.Mesh(new THREE.PlaneGeometry(RAMP_HW * 1.2, 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false }));
+    c.rotation.x = -Math.PI / 2 + Math.atan2(H, 2 * l); c.position.set(0, y, z);
+    g.add(c);
+  }
   return g;
+}
+
+function boxTexture(fake) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 128, 128);
+  if (fake) { gr.addColorStop(0, '#ff8a3a'); gr.addColorStop(1, '#e0402a'); } else { gr.addColorStop(0, '#ffe36a'); gr.addColorStop(1, '#ffb52e'); }
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  g.lineWidth = 8; g.strokeStyle = 'rgba(255,255,255,0.85)'; g.strokeRect(4, 4, 120, 120);
+  g.fillStyle = '#fff'; g.font = 'bold 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('?', 64, 70);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+export function makeBoxMesh(fake) {
+  return new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.9, 1.9), new THREE.MeshBasicMaterial({ map: boxTexture(fake), toneMapped: false }));
+}
+
+// the death bat
+export function makeBatMesh() {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a1740, roughness: 0.6, flatShading: true });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 6), dark); body.scale.set(1, 0.9, 1.5); g.add(body);
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xff2a2a, toneMapped: false });
+  for (const x of [-0.3, 0.3]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 4), eyeM); e.position.set(x, 0.2, 1.05); g.add(e); }
+  const wingGeo = new THREE.BufferGeometry();
+  wingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0.8, 3.4, 0.4, 0.2, 0, 0, -0.9, 3.4, 0.4, 0.2, 2.2, 0.2, -1.2]), 3));
+  wingGeo.setIndex([0, 1, 2, 2, 1, 3, 1, 4, 3]);
+  wingGeo.computeVertexNormals();
+  const wl = new THREE.Mesh(wingGeo, new THREE.MeshStandardMaterial({ color: 0x4b2a78, side: THREE.DoubleSide, flatShading: true }));
+  const wr = wl.clone(); wr.scale.x = -1;
+  g.add(wl, wr); g.userData.wings = [wl, wr];
+  const glow = new THREE.PointLight(0xff3030, 2.2, 14); glow.position.y = 0.6; g.add(glow);
+  return g;
+}
+// a quick orange blast
+export function makeBoomMesh() {
+  return new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false }));
 }
 
 function mulberry(a) {

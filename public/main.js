@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { CFG, LAP, TRACK, trackAt, worldPos, newCarState, stepCar, botInput, inSlipstream, gearFor, CAR_COLORS, fmtTime, resolveCollisions, resolveObstacles, takeBoostPads, hitsHazard, spinOut, shuntHit } from './shared.js';
+import { CFG, LAP, TRACK, trackAt, worldPos, newCarState, stepCar, botInput, inSlipstream, gearFor, CAR_COLORS, fmtTime, resolveCollisions, resolveObstacles, launchOnRamps, giveBoost, trickMult, wipeout, killCar, trapHit, hitsHazard, hitsBox, ITEMBOXES } from './shared.js';
 import { buildCar } from './car.js';
-import { buildWorld, makeOilMesh } from './world.js';
+import { buildWorld, makeBoxMesh, makeBatMesh, makeBoomMesh } from './world.js';
 import { LocalWS } from './solo.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,9 +17,11 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 2500);
-const { sun, setSky, pads } = buildWorld(scene);
-const hazards = new Map();   // oil slicks on the road: id -> { id, s, d, by, mesh }
-function clearHazards() { for (const h of hazards.values()) scene.remove(h.mesh); hazards.clear(); }
+const { sun, setSky, boxes } = buildWorld(scene);
+const hazards = new Map();   // fake item boxes in the road: id -> { id, s, d, by, mesh }
+const bats = new Map();      // death bats in flight: id -> { id, s, d, at, mesh }
+const booms = [];            // short explosion effects
+function clearHazards() { for (const h of hazards.values()) scene.remove(h.mesh); hazards.clear(); for (const b of bats.values()) scene.remove(b.mesh); bats.clear(); for (const b of booms) scene.remove(b.mesh); booms.length = 0; }
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
@@ -64,7 +66,7 @@ function gridSlot(i) { return { s: -(10 + Math.floor(i / 2) * 9), d: i % 2 === 0
 function placeCar(e, dt) {
   const w = worldPos(e.s, e.d);
   const g = e.group;
-  g.position.set(w.x, 0, w.z);
+  g.position.set(w.x, e.car ? (e.car.h || 0) : (e.target.h || 0), w.z);
   const spinning = e.car ? e.car.spinT > 0 : e.target.x;
   if (spinning) e.spin += dt * 11;
   else if (e.spin > 0) { const lim = Math.ceil(e.spin / (2 * Math.PI)) * 2 * Math.PI; e.spin = e.spin + dt * 11 >= lim ? 0 : e.spin + dt * 11; }
@@ -72,6 +74,8 @@ function placeCar(e, dt) {
   const parts = g.userData.parts;
   const vf = e.v / CFG.vmax;
   parts.rotation.z = -(e.yaw) * 0.25;
+  g.rotation.x = e.car ? (e.pt || 0) : (e.target.pt || 0);
+  g.rotation.z = e.car ? (e.rl || 0) : (e.target.rl || 0);
   const ped = e.car ? e.car.pedal : 0.5;
   parts.rotation.x = -(ped - 0.4) * 0.012 * (vf > 0.05 ? 1 : 0);
   const wh = g.userData.wheels;
@@ -125,50 +129,89 @@ function onMsg(m) {
     case 'error': $('homeError').textContent = m.msg; break;
     case 'lobby': onLobby(m); break;
     case 'countdown': onCountdown(m); break;
-    case 'snap': for (const c of m.cars) setTarget(c.id, c); break;
+    case 'snap': for (const c of m.cars) setTarget(c.id, c); onBats(m.bats || []); break;
     case 'car': setTarget(m.id, m); break;
     case 'standings': S.standings = m.standings; for (const r of m.standings) if (r.finished) S.fin.set(r.id, r.time); if (!$('finish').classList.contains('hidden')) renderBoard(false); break;
     case 'results': onResults(m); break;
     case 'hz': onHazard(m); break;
-    case 'shunted': {
+    case 'killed': {
       const me = cars.get(S.me);
-      if (me && S.status === 'racing' && !S.finished) { shuntHit(me.car); S.shake = 0.5; S.stun = 0.6; toast(`Shunted by ${m.by}`, true); }
+      if (me && S.status === 'racing' && !S.finished) { killCar(me.car); S.shake = 0.9; S.trickN = 0; $('combo').classList.add('hidden'); toast(`Death bat from ${m.by}`, true); flashWarn(false); }
       break;
     }
-    case 'shuntres':
-      if (m.ok) { S.shuntCd = 6; toast(`Shunt on ${m.name}`); } else { S.shuntCd = 0.6; toast('No car in range', true); }
+    case 'warn': toast('Death bat incoming! Jump a ramp or dodge', true); flashWarn(true); break;
+    case 'fx': if (m.kind === 'boom') addBoom(m.s, m.d); break;
+    case 'itemres':
+      if (m.ok) { setItem(null); S.itemLock = performance.now() + 3000; toast(m.item === 'bat' ? 'Death bat sent' : 'Fake box dropped'); }
+      else toast(m.item === 'bat' ? 'No one ahead to hit' : 'Cannot use now', true);
       break;
   }
+}
+function onBats(list) {
+  const seen = new Set();
+  for (const b of list) {
+    seen.add(b.id);
+    let e = bats.get(b.id);
+    if (!e) { e = { id: b.id, mesh: makeBatMesh() }; scene.add(e.mesh); bats.set(b.id, e); }
+    e.s = b.s; e.d = b.d; e.at = performance.now();
+  }
+  for (const [id, e] of bats) if (!seen.has(id)) { scene.remove(e.mesh); bats.delete(id); }
+}
+function flashWarn(on) { const el = $('warn'); el.classList.toggle('bat', on); el.classList.remove('hidden'); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+function addBoom(sv, d) {
+  const w = worldPos(sv, d); const mesh = makeBoomMesh(); mesh.position.set(w.x, 1.2, w.z); scene.add(mesh);
+  booms.push({ mesh, t: 0 }); S.shake = Math.max(S.shake || 0, 0.25);
 }
 function onHazard(m) {
   if (m.clear) { clearHazards(); return; }
   if (m.add) {
     const a = m.add;
     if (hazards.has(a.id)) return;
-    const mesh = makeOilMesh();
+    const mesh = makeBoxMesh(true);
     const w = worldPos(a.s, a.d);
-    mesh.position.set(w.x, 0.08, w.z); mesh.rotation.y = w.phi;
+    mesh.position.set(w.x, 1.3, w.z);
     scene.add(mesh);
     hazards.set(a.id, { id: a.id, s: a.s, d: a.d, by: a.by, mesh });
   }
-  if (m.del != null) { const h = hazards.get(m.del); if (h) { scene.remove(h.mesh); hazards.delete(m.del); } }
+  if (m.del != null) { const h = hazards.get(m.del); if (h) { if (m.boom) addBoom(h.s, h.d); scene.remove(h.mesh); hazards.delete(m.del); } }
 }
-// oil charges and shunt button
-function setOil(n) { S.oil = Math.max(0, Math.min(2, n)); $('oilN').textContent = S.oil; $('oilBtn').classList.toggle('ready', S.oil > 0); }
-function dropOil() {
-  if (S.status !== 'racing' || S.finished || S.oil <= 0 || performance.now() < (S.oilLock || 0)) return;
-  S.oilLock = performance.now() + 4000; setOil(S.oil - 1); send({ type: 'oil' }); toast('Oil dropped');
+// the one item you carry: a death bat or a fake box
+function setItem(it) {
+  S.item = it; const b = $('itemBtn');
+  b.classList.toggle('ready', !!it); b.dataset.item = it || '';
+  $('itemName').textContent = it === 'bat' ? 'BAT' : it === 'trap' ? 'FAKE BOX' : 'ITEM';
 }
-function doShunt() {
-  if (S.status !== 'racing' || S.finished || (S.shuntCd || 0) > 0) return;
-  S.shuntCd = 6; send({ type: 'shunt' });   // the server answers with the result
+function useItem() {
+  if (S.status !== 'racing' || S.finished || !S.item || performance.now() < (S.itemLock || 0)) return;
+  send({ type: 'useitem', item: S.item });
 }
-$('oilBtn').onclick = (e) => { dropOil(); e.stopPropagation(); };
-$('shuntBtn').onclick = (e) => { doShunt(); e.stopPropagation(); };
+function pickItem(rank, total) {
+  // the leader only ever gets the fake box; the further back, the more often you get the death bat
+  if (rank <= 1) return 'trap';
+  const pBat = rank >= total ? 0.9 : 0.35 + 0.55 * (rank - 1) / Math.max(1, total - 1);
+  return Math.random() < pBat ? 'bat' : 'trap';
+}
+$('itemBtn').onpointerdown = (e) => { useItem(); e.stopPropagation(); e.preventDefault(); };
+// stunts: in the air, tap TRICK, press X or flick the screen
+const TRICK_T = 0.38;
+function doTrick(dir) {
+  const car = cars.get(S.me) && cars.get(S.me).car;
+  if (!car || !(car.air > 0) || S.finished) return;
+  if (car.air < 0.3 && (S.trickAnim || 0) <= 0) return;   // too late to start another one
+  if ((S.trickAnim || 0) > 0.12) return;                   // one trick at a time
+  S.trickN = (S.trickN || 0) + 1; S.trickAnim = TRICK_T; S.trickDir = dir || (S.trickN % 2 ? 'flip' : 'roll');
+  updateCombo();
+}
+function updateCombo() {
+  const el = $('combo'), m = trickMult(S.trickN || 0);
+  if (!m) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden'); el.textContent = m + 'x'; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+}
+$('trickBtn').onpointerdown = (e) => { doTrick(); e.stopPropagation(); e.preventDefault(); };
 function setTarget(id, c) {
   const e = cars.get(id);
   if (!e || e.isMe) return;
-  e.target.s = c.s; e.target.d = c.d; e.target.v = c.v; e.target.yaw = c.y || 0; e.target.x = c.x || 0; e.target.at = performance.now();
+  e.target.s = c.s; e.target.d = c.d; e.target.v = c.v; e.target.yaw = c.y || 0; e.target.x = c.x || 0; e.target.h = c.h || 0; e.target.pt = c.pt || 0; e.target.rl = c.rl || 0; e.target.at = performance.now();
 }
 
 // ------------------------------------------------------------------ menus
@@ -277,7 +320,7 @@ const RANGE = 64;
 addEventListener('pointerdown', (e) => {
   initAudio();
   if (!canDrive() || e.target.closest('button') || ctl.id !== null) return;
-  ctl.id = e.pointerId; ctl.pointer = true; ctl.anchor = ctl.finger = e.clientX; ctl.steer = 0;
+  ctl.id = e.pointerId; ctl.pointer = true; ctl.anchor = ctl.finger = e.clientX; ctl.steer = 0; ctl.y0 = e.clientY;
   const t = $('touch'); t.classList.remove('hidden');
   $('touchRing').style.left = e.clientX + 'px'; $('touchRing').style.top = e.clientY + 'px';
   $('touchDot').style.left = e.clientX + 'px'; $('touchDot').style.top = e.clientY + 'px';
@@ -286,6 +329,7 @@ addEventListener('pointerdown', (e) => {
 addEventListener('pointermove', (e) => {
   if (e.pointerId !== ctl.id) return;
   ctl.finger = e.clientX;
+  { const cc = cars.get(S.me); if (cc && cc.car && cc.car.air > 0 && Math.abs(e.clientY - ctl.y0) > 55) { ctl.y0 = e.clientY; doTrick(); } }
   let dx = ctl.finger - ctl.anchor;
   if (Math.abs(dx) > RANGE) { ctl.anchor = ctl.finger - Math.sign(dx) * RANGE; dx = Math.sign(dx) * RANGE; }
   ctl.steer = Math.abs(dx) < 5 ? 0 : dx / RANGE;
@@ -294,7 +338,7 @@ addEventListener('pointermove', (e) => {
 });
 const release = (e) => { if (e.pointerId !== ctl.id) return; ctl.id = null; ctl.pointer = false; ctl.steer = 0; $('touch').classList.add('hidden'); };
 addEventListener('pointerup', release); addEventListener('pointercancel', release);
-addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; initAudio(); if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = true; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = true; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = true; if (e.key === 'e') dropOil(); if (e.key === 'q') doShunt(); });
+addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; initAudio(); if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = true; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = true; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = true; if (e.key === 'e' || e.key === 'q') useItem(); if (e.key === 'x' || e.key === 'ArrowDown' || e.key === 's') doTrick(); });
 addEventListener('keyup', (e) => { if (e.key === 'ArrowUp' || e.key === 'w' || e.key === ' ') ctl.up = false; if (e.key === 'ArrowLeft' || e.key === 'a') ctl.left = false; if (e.key === 'ArrowRight' || e.key === 'd') ctl.right = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
 function readInput() {
@@ -334,7 +378,7 @@ function onCountdown(m) {
   S.status = 'countdown'; S.startAt = m.startAt; S.laps = m.laps;
   S.fin = new Map(); S.standings = []; S.awarded = false; S.finished = false; S.lapTimes = []; S.lapStart = 0; S.lapsDone = 0; S.bestLap = null;
   S.lastPos = 0; S.lightsDone = false; S.hintHide = 0;
-  S.slipT = 0; S.shuntCd = 3; S.oilLock = 0; setOil(1); clearHazards();
+  S.trickN = 0; S.trickAnim = 0; S.takenBox = {}; S.itemLock = 0; setItem(null); clearHazards(); $('combo').classList.add('hidden');
   clearCars();
   S.players = m.players;
   for (const p of m.players) { const g = m.grid[p.id]; makeEntity(p, g.s, g.d); }
@@ -585,11 +629,25 @@ function frame(nowMs) {
       while (S.acc >= 1 / 60 && guard++ < 15) {
         stepCar(car, inp, 1 / 60, slip);
         if (!S.finished && S.status === 'racing') {
-          if (takeBoostPads(car)) { S.shake = Math.max(S.shake || 0, 0.12); toast('BOOST'); }
+          if (launchOnRamps(car)) { S.trickN = 0; S.trickAnim = 0; S.shake = Math.max(S.shake || 0, 0.2); toast('Air! Tap TRICK or flick'); }
+          if (car.landed) {
+            car.landed = false;
+            const n = S.trickN || 0, bad = (S.trickAnim || 0) > 0.18;
+            S.trickN = 0; S.trickAnim = 0; me.pt = 0; me.rl = 0; $('combo').classList.add('hidden');
+            if (bad) { wipeout(car); S.shake = 0.6; toast('Bad landing!', true); }
+            else if (n > 0) { giveBoost(car, trickMult(n)); S.shake = 0.3; toast(`${trickMult(n)}x BOOST`); }
+          }
           for (const h of hazards.values()) {
             if (h.by !== S.me && hitsHazard(car, h)) {
-              spinOut(car); S.shake = 0.5; toast('Oil! Spun out', true);
-              send({ type: 'hzhit', id: h.id }); scene.remove(h.mesh); hazards.delete(h.id); break;
+              trapHit(car); S.shake = 0.7; toast('Fake box! Wrecked', true);
+              send({ type: 'hzhit', id: h.id }); addBoom(h.s, h.d); scene.remove(h.mesh); hazards.delete(h.id); break;
+            }
+          }
+          for (const b of boxes) {
+            const def = ITEMBOXES.find((x) => x.id === b.id); const lap = Math.floor(Math.max(0, car.s) / LAP);
+            if (S.takenBox[b.id] !== lap && !S.item && hitsBox(car, def)) {
+              S.takenBox[b.id] = lap; const total = S.players.length || 8;
+              setItem(pickItem(S.lastPos || total, total)); toast(S.item === 'bat' ? 'Death bat!' : 'Fake box!');
             }
           }
         }
@@ -610,20 +668,33 @@ function frame(nowMs) {
         S.shake = Math.max(S.shake || 0, 0.14);               // rumble on the grass
         if (performance.now() - (S.offAt || 0) > 1500) { S.offAt = performance.now(); toast('Off track', true); }
       }
-      // earn oil by slipstreaming for 3 s or by finishing a lap
-      if (slip && S.status === 'racing' && !S.finished) { S.slipT += rawDt; if (S.slipT >= 3) { S.slipT = 0; if (S.oil < 2) { setOil(S.oil + 1); toast('Oil ready'); } } }
-      S.shuntCd = Math.max(0, (S.shuntCd || 0) - rawDt);
-      const sb = $('shuntBtn'); sb.style.setProperty('--cd', String(Math.min(1, S.shuntCd / 6))); sb.classList.toggle('ready', S.shuntCd <= 0);
+      if ((S.trickAnim || 0) > 0) {
+        S.trickAnim = Math.max(0, S.trickAnim - rawDt);
+        const k = 1 - S.trickAnim / TRICK_T, ang = k * Math.PI * 2;
+        if (S.trickDir === 'flip') me.pt = -ang; else me.rl = ang;
+        if (S.trickAnim === 0) { me.pt = 0; me.rl = 0; }
+      }
+      if (autodrive && car.air > 0 && (S.trickN || 0) < 2 && car.air > 0.35) doTrick();
       const done = Math.floor(Math.max(0, car.s) / LAP);
-      if (done > S.lapsDone && !S.finished) { S.lapsDone = done; if (S.oil < 2 && done < S.laps) setOil(S.oil + 1); onLapOrFinish(me, raceMs); }
+      if (done > S.lapsDone && !S.finished) { S.lapsDone = done; onLapOrFinish(me, raceMs); }
       if (nowMs - S.lastSend > 50 && S.status === 'racing') {
         S.lastSend = nowMs;
-        send({ type: 'st', s: car.s, d: car.d, v: car.v, y: car.yaw, t: raceMs, b: car.boostT > 0 ? 1 : 0, x: car.spinT > 0 ? 1 : 0 });
+        send({ type: 'st', s: car.s, d: car.d, v: car.v, y: car.yaw, t: raceMs, b: car.boostT > 0 ? 1 : 0, x: car.spinT > 0 ? 1 : 0, h: Math.round((car.h || 0) * 100) / 100, pt: Math.round((me.pt || 0) * 100) / 100, rl: Math.round((me.rl || 0) * 100) / 100 });
       }
     }
     me.s = car.s; me.d = car.d; me.v = car.v; me.yaw = car.yaw;
-    { const lap = Math.floor(Math.max(0, car.s) / LAP); const pl = car.padLap;
-      for (let i = 0; i < pads.length; i++) pads[i].visible = !pl || pl[i] < lap; }
+    for (const bx of boxes) { const def = ITEMBOXES.find((x) => x.id === bx.id); bx.mesh.visible = S.takenBox[bx.id] !== Math.floor(Math.max(0, car.s) / LAP) || !S.takenBox.hasOwnProperty(bx.id); bx.mesh.rotation.y += dt * 1.6; bx.mesh.position.y = bx.baseY + Math.sin(nowMs / 350 + bx.id) * 0.15; }
+    for (const h of hazards.values()) { h.mesh.rotation.y += dt * 1.6; h.mesh.position.y = 1.3 + Math.sin(nowMs / 350 + h.id) * 0.15; }
+    $('trickBtn').classList.toggle('show', car.air > 0 && !S.finished);
+    $('itemBtn').classList.toggle('show', S.status === 'racing' && !S.finished);
+    // death bats in flight
+    for (const [id, b] of bats) { if (nowMs - b.at > 600) { scene.remove(b.mesh); bats.delete(id); continue; }
+      const sv = b.s + 125 * Math.min(0.25, (nowMs - b.at) / 1000), w = worldPos(sv, b.d);
+      b.mesh.position.set(w.x, 1.4 + Math.sin(nowMs / 90) * 0.25, w.z); b.mesh.rotation.y = w.phi;
+      const fl = Math.sin(nowMs / 50) * 0.6; b.mesh.userData.wings[0].rotation.z = fl; b.mesh.userData.wings[1].rotation.z = -fl; }
+    for (let i = booms.length - 1; i >= 0; i--) { const b = booms[i]; b.t += dt; const k = b.t / 0.55;
+      b.mesh.scale.setScalar(1 + k * 7); b.mesh.material.opacity = Math.max(0, 0.9 * (1 - k));
+      if (k >= 1) { scene.remove(b.mesh); booms.splice(i, 1); } }
     $('hud').classList.toggle('boosting', car.boostT > 0);
 
     // other cars: smooth toward the latest report
@@ -661,10 +732,11 @@ function frame(nowMs) {
     ];
     const cm = CAMS[S.cam || 0];
     const back = cm.back + vf * 1.8, up = cm.up + vf * 0.35;
-    camera.position.set(w.x - fx * back, up, w.z - fz * back);
+    const hh = car.h || 0;
+    camera.position.set(w.x - fx * back, up + hh * 0.7, w.z - fz * back);
     S.shake = Math.max(0, (S.shake || 0) - dt);
     if (S.shake > 0) { camera.position.x += (Math.random() - 0.5) * S.shake * 1.2; camera.position.y += (Math.random() - 0.5) * S.shake * 0.8; }
-    camera.lookAt(w.x + fx * cm.look, 0.9, w.z + fz * cm.look);
+    camera.lookAt(w.x + fx * cm.look, 0.9 + hh * 0.5, w.z + fz * cm.look);
     camera.fov += ((cm.fov + vf * 18 + (car.boostT > 0 ? 10 : 0)) - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
     sun.position.set(w.x - 120, 180, w.z + 90); sun.target.position.set(w.x, 0, w.z);
@@ -693,4 +765,4 @@ function frame(nowMs) {
 showScreen('home');
 showPreview();
 requestAnimationFrame(frame);
-window.__apex = { S, cars, ctl, camera, renderer, scene, hazards, pads };
+window.__apex = { S, cars, ctl, camera, renderer, scene, hazards, bats, boxes };
